@@ -7,10 +7,13 @@ use App\Models\UserTokenModel;
 use App\Models\GuestSessionModel;
 use App\Models\LineLoginLogModel;
 use App\Helpers\JwtHelper;
+use App\Controllers\Concerns\AuthTokenTrait;
 use CodeIgniter\HTTP\ResponseInterface;
 
 class Auth extends BaseController
 {
+    use AuthTokenTrait;
+
     protected $userModel;
     protected $tokenModel;
     protected $guestSessionModel;
@@ -93,11 +96,7 @@ class Auth extends BaseController
 
         $this->lineLoginLogModel->logStep($sessionId, 'generate_state', 'success', [
             'ip' => $ip,
-            'user_agent' => $userAgent,
-            'request' => [
-                'timestamp' => $timestamp,
-                'state_preview' => substr($state, 0, 20) . '...'
-            ]
+            'user_agent' => $userAgent
         ]);
 
         // LOG 5: 構建授權 URL
@@ -113,10 +112,7 @@ class Auth extends BaseController
 
         $this->lineLoginLogModel->logStep($sessionId, 'redirect_to_line', 'success', [
             'ip' => $ip,
-            'user_agent' => $userAgent,
-            'request' => [
-                'auth_url' => $authUrl
-            ]
+            'user_agent' => $userAgent
         ]);
 
         // 重定向到 LINE 授權頁面
@@ -137,13 +133,10 @@ class Auth extends BaseController
         
         $frontendUrl = getenv('FRONTEND_URL', 'http://localhost:5173');
 
-        // 記錄開始
+        // 記錄開始（不記錄 query 內容，避免寫入 code／state）
         $this->lineLoginLogModel->logStep($sessionId, 'callback_start', 'success', [
             'ip' => $ip,
-            'user_agent' => $userAgent,
-            'request' => [
-                'query_params' => $this->request->getGet()
-            ]
+            'user_agent' => $userAgent
         ]);
 
         // 檢查是否有錯誤參數（使用者取消授權）
@@ -176,14 +169,10 @@ class Auth extends BaseController
             return redirect()->to($frontendUrl . '/?login=error&message=' . urlencode('登入請求無效，請重試'));
         }
 
-        // LOG: 開始解碼 state
+        // LOG: 開始解碼 state（不記錄 state 內容或片段）
         $this->lineLoginLogModel->logStep($sessionId, 'decode_state_start', 'success', [
             'ip' => $ip,
-            'user_agent' => $userAgent,
-            'request' => [
-                'state_length' => strlen($state),
-                'state_preview' => substr($state, 0, 20) . '...'
-            ]
+            'user_agent' => $userAgent
         ]);
 
         // 解碼並驗證 state
@@ -199,8 +188,7 @@ class Auth extends BaseController
                 'error' => 'State format invalid',
                 'request' => [
                     'parts_count' => count($stateParts),
-                    'expected' => 3,
-                    'decoded_state' => $stateDecoded
+                    'expected' => 3
                 ]
             ]);
 
@@ -247,11 +235,7 @@ class Auth extends BaseController
             $this->lineLoginLogModel->logStep($sessionId, 'validate_state', 'error', [
                 'ip' => $ip,
                 'user_agent' => $userAgent,
-                'error' => 'State verification failed - CSRF check failed',
-                'request' => [
-                    'received_hash' => $hash,
-                    'expected_hash' => $expectedHash
-                ]
+                'error' => 'State verification failed - CSRF check failed'
             ]);
 
             return redirect()->to($frontendUrl . '/?login=error&message=' . urlencode('登入請求無效，請重試'));
@@ -269,8 +253,7 @@ class Auth extends BaseController
             'ip' => $ip,
             'user_agent' => $userAgent,
             'request' => [
-                'has_code' => !empty($code),
-                'code_length' => $code ? strlen($code) : 0
+                'has_code' => !empty($code)
             ]
         ]);
 
@@ -399,18 +382,15 @@ class Auth extends BaseController
                 ]
             ]);
         } catch (\Exception $e) {
-            log_message('error', 'Exception in generateUserToken: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
+            log_message('error', 'Exception in generateUserToken: ' . get_class($e));
 
             $this->lineLoginLogModel->logStep($sessionId, 'generate_token', 'error', [
                 'ip' => $ip,
                 'user_agent' => $userAgent,
                 'line_user_id' => $lineUserData['userId'] ?? null,
-                'error' => 'Exception: ' . $e->getMessage(),
+                'error' => 'Exception: ' . get_class($e),
                 'response' => [
-                    'exception' => get_class($e),
-                    'file' => $e->getFile(),
-                    'line' => $e->getLine()
+                    'exception' => get_class($e)
                 ]
             ]);
 
@@ -561,160 +541,6 @@ class Auth extends BaseController
     }
 
     /**
-     * 插入測試資料（僅開發環境）
-     *
-     * @return ResponseInterface
-     */
-    public function seedTestLogs()
-    {
-        // 安全檢查：僅允許開發環境
-        if (getenv('CI_ENVIRONMENT') === 'production') {
-            return $this->fail('此功能僅在開發環境可用', 403);
-        }
-
-        $testData = [
-            [
-                'session_id' => 'test_session_001',
-                'step' => 'callback_start',
-                'status' => 'success',
-                'line_user_id' => 'U1234567890abcdef',
-                'request_data' => json_encode(['query_params' => ['code' => 'abc123', 'state' => 'xyz789']]),
-                'response_data' => null,
-                'error_message' => null,
-                'ip_address' => '192.168.1.100',
-                'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-                'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))
-            ],
-            [
-                'session_id' => 'test_session_001',
-                'step' => 'get_token',
-                'status' => 'success',
-                'line_user_id' => 'U1234567890abcdef',
-                'request_data' => json_encode(['grant_type' => 'authorization_code']),
-                'response_data' => json_encode(['has_access_token' => true, 'token_type' => 'Bearer']),
-                'error_message' => null,
-                'ip_address' => '192.168.1.100',
-                'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-                'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours +5 seconds'))
-            ],
-            [
-                'session_id' => 'test_session_002',
-                'step' => 'callback_start',
-                'status' => 'error',
-                'line_user_id' => null,
-                'request_data' => json_encode(['query_params' => ['error' => 'access_denied']]),
-                'response_data' => null,
-                'error_message' => 'User cancelled: access_denied - 使用者取消授權',
-                'ip_address' => '192.168.1.101',
-                'user_agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X)',
-                'created_at' => date('Y-m-d H:i:s', strtotime('-1 hour'))
-            ],
-            [
-                'session_id' => 'test_session_003',
-                'step' => 'get_profile',
-                'status' => 'warning',
-                'line_user_id' => 'U9876543210fedcba',
-                'request_data' => null,
-                'response_data' => json_encode(['user_id' => 'U9876543210fedcba', 'display_name' => '測試使用者']),
-                'error_message' => null,
-                'ip_address' => '192.168.1.102',
-                'user_agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-                'created_at' => date('Y-m-d H:i:s', strtotime('-30 minutes'))
-            ]
-        ];
-
-        $db = \Config\Database::connect();
-        $inserted = 0;
-
-        foreach ($testData as $data) {
-            if ($db->table('line_login_logs')->insert($data)) {
-                $inserted++;
-            }
-        }
-
-        return $this->respond([
-            'success' => true,
-            'message' => "成功插入 {$inserted} 筆測試資料",
-            'data' => ['inserted' => $inserted]
-        ]);
-    }
-
-    /**
-     * 查詢 LINE 登入 logs（開發用）
-     *
-     * @return ResponseInterface
-     */
-    public function getLineLoginLogs()
-    {
-        $sessionId = $this->request->getGet('session_id');
-        $lineUserId = $this->request->getGet('line_user_id');
-        $status = $this->request->getGet('status');
-        $limit = (int) ($this->request->getGet('limit') ?: 50);
-
-        $builder = $this->lineLoginLogModel->builder();
-
-        if ($sessionId) {
-            $builder->where('session_id', $sessionId);
-        }
-
-        if ($lineUserId) {
-            $builder->where('line_user_id', $lineUserId);
-        }
-
-        if ($status) {
-            $builder->where('status', $status);
-        }
-
-        $logs = $builder->orderBy('id', 'DESC')
-                       ->limit($limit)
-                       ->get()
-                       ->getResultArray();
-
-        // 格式化輸出
-        foreach ($logs as &$log) {
-            if ($log['request_data']) {
-                $log['request_data'] = json_decode($log['request_data'], true);
-            }
-            if ($log['response_data']) {
-                $log['response_data'] = json_decode($log['response_data'], true);
-            }
-        }
-
-        return $this->respond([
-            'success' => true,
-            'data' => $logs,
-            'count' => count($logs)
-        ]);
-    }
-
-    /**
-     * 取得最近的 LINE 登入錯誤（開發用）
-     *
-     * @return ResponseInterface
-     */
-    public function getLineLoginErrors()
-    {
-        $limit = (int) ($this->request->getGet('limit') ?: 50);
-        $errors = $this->lineLoginLogModel->getRecentErrors($limit);
-
-        // 格式化輸出
-        foreach ($errors as &$error) {
-            if ($error['request_data']) {
-                $error['request_data'] = json_decode($error['request_data'], true);
-            }
-            if ($error['response_data']) {
-                $error['response_data'] = json_decode($error['response_data'], true);
-            }
-        }
-
-        return $this->respond([
-            'success' => true,
-            'data' => $errors,
-            'count' => count($errors)
-        ]);
-    }
-
-    /**
      * 登出
      *
      * @return ResponseInterface
@@ -770,7 +596,7 @@ class Auth extends BaseController
                 ->first();
 
             if (!$tokenData) {
-                log_message('warning', "Refresh token jti={$jti} not found in database or already revoked");
+                log_message('warning', 'Refresh token not found in database or already revoked');
                 return $this->fail('refresh token 已被撤銷', 401);
             }
 
@@ -943,22 +769,21 @@ class Auth extends BaseController
         curl_close($ch);
 
         if ($httpCode !== 200) {
-            log_message('error', 'LINE token API error: ' . $response);
-            
+            log_message('error', 'LINE token API error: HTTP ' . $httpCode);
+
             // 記錄錯誤
             if ($sessionId) {
                 $this->lineLoginLogModel->logStep($sessionId, 'get_token', 'error', [
                     'ip' => $ip,
                     'user_agent' => $userAgent,
-                    'error' => "HTTP {$httpCode}: " . ($curlError ?: $response),
+                    'error' => "HTTP {$httpCode}: " . ($curlError ?: 'token API error'),
                     'response' => [
                         'http_code' => $httpCode,
-                        'response_body' => $response,
                         'curl_error' => $curlError
                     ]
                 ]);
             }
-            
+
             return null;
         }
 
@@ -1004,22 +829,21 @@ class Auth extends BaseController
         curl_close($ch);
 
         if ($httpCode !== 200) {
-            log_message('error', 'LINE profile API error: ' . $response);
-            
+            log_message('error', 'LINE profile API error: HTTP ' . $httpCode);
+
             // 記錄錯誤
             if ($sessionId) {
                 $this->lineLoginLogModel->logStep($sessionId, 'get_profile', 'error', [
                     'ip' => $ip,
                     'user_agent' => $userAgent,
-                    'error' => "HTTP {$httpCode}: " . ($curlError ?: $response),
+                    'error' => "HTTP {$httpCode}: " . ($curlError ?: 'profile API error'),
                     'response' => [
                         'http_code' => $httpCode,
-                        'response_body' => $response,
                         'curl_error' => $curlError
                     ]
                 ]);
             }
-            
+
             return null;
         }
 
@@ -1121,21 +945,17 @@ class Auth extends BaseController
                 if (!$userId) {
                     $errors = $this->userModel->errors();
                     log_message('error', 'User insert failed: ' . json_encode($errors));
-                    log_message('error', 'Last query: ' . $this->userModel->db->getLastQuery());
-                    
+
                     if ($sessionId) {
                         $this->lineLoginLogModel->logStep($sessionId, 'create_user', 'error', [
                             'ip' => $ip,
                             'user_agent' => $userAgent,
                             'line_user_id' => $lineUserId,
                             'error' => 'Insert user failed: ' . json_encode($errors),
-                            'request' => $userData,
-                            'response' => [
-                                'last_query' => $this->userModel->db->getLastQuery()
-                            ]
+                            'request' => $userData
                         ]);
                     }
-                    
+
                     return null;
                 }
                 
@@ -1156,345 +976,23 @@ class Auth extends BaseController
                 return $user;
             }
         } catch (\Exception $e) {
-            log_message('error', 'Exception in createOrUpdateUser: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
-            
+            log_message('error', 'Exception in createOrUpdateUser: ' . get_class($e));
+
             if ($sessionId) {
                 $this->lineLoginLogModel->logStep($sessionId, 'create_user', 'error', [
                     'ip' => $ip,
                     'user_agent' => $userAgent,
                     'line_user_id' => $lineUserId,
-                    'error' => 'Exception: ' . $e->getMessage(),
+                    'error' => 'Exception: ' . get_class($e),
                     'request' => $userData,
                     'response' => [
-                        'exception' => get_class($e),
-                        'file' => $e->getFile(),
-                        'line' => $e->getLine()
+                        'exception' => get_class($e)
                     ]
                 ]);
             }
-            
+
             return null;
         }
-    }
-
-    /**
-     * 生成應用 token（使用 JWT）
-     *
-     * @param int $userId
-     * @return array|null
-     */
-    private function generateUserToken(int $userId): ?array
-    {
-        $debugInfo = [];
-        $sessionId = session_id() ?: 'no-session-' . uniqid();
-
-        try {
-            // 記錄開始生成 token
-            $debugInfo['start'] = [
-                'user_id' => $userId,
-                'timestamp' => date('Y-m-d H:i:s'),
-                'session_id' => $sessionId
-            ];
-
-            // 檢查 JWT_SECRET_KEY 環境變數
-            $secretKey = getenv('JWT_SECRET_KEY');
-            if (empty($secretKey)) {
-                // 嘗試從 .env 檔案讀取
-                $secretKey = $_ENV['JWT_SECRET_KEY'] ?? null;
-            }
-            $debugInfo['jwt_secret_check'] = [
-                'has_key' => !empty($secretKey),
-                'key_length' => $secretKey ? strlen($secretKey) : 0,
-                'key_prefix' => $secretKey ? substr($secretKey, 0, 10) . '...' : 'N/A',
-                'source' => !empty(getenv('JWT_SECRET_KEY')) ? 'getenv' : (!empty($_ENV['JWT_SECRET_KEY']) ? '$_ENV' : 'not_found')
-            ];
-
-            // 生成 JWT access token
-            try {
-                $accessToken = JwtHelper::generateAccessToken($userId);
-                $debugInfo['access_token'] = [
-                    'success' => true,
-                    'length' => strlen($accessToken),
-                    'prefix' => substr($accessToken, 0, 30) . '...',
-                    'parts_count' => count(explode('.', $accessToken)) // JWT 應該有 3 部分
-                ];
-            } catch (\Exception $e) {
-                $debugInfo['access_token'] = [
-                    'success' => false,
-                    'error' => $e->getMessage(),
-                    'error_class' => get_class($e),
-                    'error_file' => $e->getFile(),
-                    'error_line' => $e->getLine()
-                ];
-
-                // 記錄 access token 生成失敗
-                $this->lineLoginLogModel->insert([
-                    'session_id' => $sessionId,
-                    'step' => 'generate_token_access_fail',
-                    'status' => 'error',
-                    'error_message' => 'Access token generation failed: ' . $e->getMessage(),
-                    'response_data' => json_encode($debugInfo)
-                ]);
-                throw $e;
-            }
-
-            // 取得裝置資訊並生成 JWT refresh token
-            $userAgent = $this->request->getUserAgent()->getAgentString();
-            $ipAddress = $this->request->getIPAddress();
-            $deviceId = md5($userAgent . $ipAddress);
-
-            $debugInfo['device_info'] = [
-                'device_id' => $deviceId,
-                'user_agent' => $userAgent,
-                'ip_address' => $ipAddress,
-                'user_agent_length' => strlen($userAgent),
-                'ip_valid' => filter_var($ipAddress, FILTER_VALIDATE_IP) !== false
-            ];
-
-            try {
-                $refreshToken = JwtHelper::generateRefreshToken($userId, $deviceId);
-                $debugInfo['refresh_token'] = [
-                    'success' => true,
-                    'length' => strlen($refreshToken),
-                    'prefix' => substr($refreshToken, 0, 30) . '...',
-                    'parts_count' => count(explode('.', $refreshToken))
-                ];
-            } catch (\Exception $e) {
-                $debugInfo['refresh_token'] = [
-                    'success' => false,
-                    'error' => $e->getMessage(),
-                    'error_class' => get_class($e),
-                    'error_file' => $e->getFile(),
-                    'error_line' => $e->getLine()
-                ];
-
-                // 記錄 refresh token 生成失敗
-                $this->lineLoginLogModel->insert([
-                    'session_id' => $sessionId,
-                    'step' => 'generate_token_refresh_fail',
-                    'status' => 'error',
-                    'error_message' => 'Refresh token generation failed: ' . $e->getMessage(),
-                    'response_data' => json_encode($debugInfo)
-                ]);
-                throw $e;
-            }
-
-            // 解碼 refresh token 取得 jti（用於撤銷機制）
-            $jti = null;
-            try {
-                $refreshDecoded = JwtHelper::decode($refreshToken);
-                $jti = $refreshDecoded->jti ?? null;
-                $debugInfo['jwt_decode'] = [
-                    'success' => true,
-                    'has_jti' => !empty($jti),
-                    'jti' => $jti,
-                    'decoded_user_id' => $refreshDecoded->sub ?? null,
-                    'decoded_device_id' => $refreshDecoded->device_id ?? null
-                ];
-            } catch (\Exception $e) {
-                $debugInfo['jwt_decode'] = [
-                    'success' => false,
-                    'error' => $e->getMessage(),
-                    'error_class' => get_class($e)
-                ];
-                // 解碼失敗不是致命錯誤，繼續處理
-            }
-
-            // 準備將 refresh token 資訊存入資料庫
-            $refreshExpireSeconds = (int) getenv('JWT_REFRESH_TOKEN_EXPIRE') ?: 2592000;
-            $accessExpireSeconds = (int) getenv('JWT_ACCESS_TOKEN_EXPIRE') ?: 900;
-
-            $tokenData = [
-                'user_id' => $userId,
-                'access_token' => hash('sha256', $accessToken), // 保留用於相容性
-                'refresh_token' => $jti ?: hash('sha256', $refreshToken), // 優先使用 jti
-                'token_type' => 'jwt',
-                'expires_at' => date('Y-m-d H:i:s', time() + $refreshExpireSeconds),
-                'device_id' => $deviceId,
-                'user_agent' => $userAgent,
-                'ip_address' => $ipAddress
-            ];
-
-            $debugInfo['token_data'] = [
-                'user_id' => $userId,
-                'access_token_hash' => substr($tokenData['access_token'], 0, 10) . '...',
-                'refresh_token_identifier' => $jti ? "jti:$jti" : 'hash:' . substr($tokenData['refresh_token'], 0, 10) . '...',
-                'expires_at' => $tokenData['expires_at'],
-                'device_id' => $deviceId
-            ];
-
-            // 嘗試插入資料庫
-            try {
-                $inserted = $this->tokenModel->insert($tokenData);
-
-                if (!$inserted) {
-                    // 取得詳細的資料庫錯誤
-                    $dbErrors = $this->tokenModel->errors();
-                    $lastQuery = $this->tokenModel->getLastQuery();
-
-                    $debugInfo['db_insert'] = [
-                        'success' => false,
-                        'insert_id' => null,
-                        'model_errors' => $dbErrors,
-                        'last_query' => $lastQuery ? $lastQuery->getQuery() : null
-                    ];
-
-                    // 記錄資料庫插入失敗的詳細資訊
-                    $this->lineLoginLogModel->insert([
-                        'session_id' => $sessionId,
-                        'step' => 'generate_token_db_insert_fail',
-                        'status' => 'error',
-                        'error_message' => 'Database insert failed - Model errors: ' . json_encode($dbErrors),
-                        'response_data' => json_encode($debugInfo)
-                    ]);
-
-                    log_message('error', 'Failed to insert token data to database - Debug: ' . json_encode($debugInfo));
-                    return null;
-                }
-
-                $debugInfo['db_insert'] = [
-                    'success' => true,
-                    'insert_id' => $this->tokenModel->getInsertID(),
-                    'affected_rows' => $this->tokenModel->db->affectedRows()
-                ];
-
-            } catch (\Exception $e) {
-                $debugInfo['db_insert'] = [
-                    'success' => false,
-                    'exception' => get_class($e),
-                    'error' => $e->getMessage(),
-                    'error_file' => $e->getFile(),
-                    'error_line' => $e->getLine(),
-                    'sql_error' => method_exists($e, 'getSQLState') ? $e->getSQLState() : null
-                ];
-
-                // 記錄資料庫異常的詳細資訊
-                $this->lineLoginLogModel->insert([
-                    'session_id' => $sessionId,
-                    'step' => 'generate_token_db_exception',
-                    'status' => 'error',
-                    'error_message' => 'Database exception: ' . $e->getMessage(),
-                    'response_data' => json_encode($debugInfo)
-                ]);
-                throw $e;
-            }
-
-            // 成功生成 token - 記錄成功的詳細資訊
-            $this->lineLoginLogModel->insert([
-                'session_id' => $sessionId,
-                'step' => 'generate_token_success_detail',
-                'status' => 'success',
-                'response_data' => json_encode($debugInfo)
-            ]);
-
-            return [
-                'access_token' => $accessToken,
-                'refresh_token' => $refreshToken,
-                'access_expires_in' => $accessExpireSeconds,
-                'refresh_expires_in' => $refreshExpireSeconds
-            ];
-
-        } catch (\Exception $e) {
-            // 記錄完整的異常資訊
-            $debugInfo['exception'] = [
-                'class' => get_class($e),
-                'message' => $e->getMessage(),
-                'code' => $e->getCode(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-                'trace' => array_slice($e->getTrace(), 0, 5) // 只記錄前 5 層堆疊
-            ];
-
-            $this->lineLoginLogModel->insert([
-                'session_id' => $sessionId,
-                'step' => 'generate_token_exception',
-                'status' => 'error',
-                'error_message' => get_class($e) . ': ' . $e->getMessage(),
-                'response_data' => json_encode($debugInfo)
-            ]);
-
-            log_message('error', 'Failed to generate JWT token: ' . $e->getMessage() . ' - Debug: ' . json_encode($debugInfo));
-            return null;
-        }
-    }
-
-    /**
-     * 設置認證 Cookies 到 Response 對象
-     *
-     * 注意：此方法返回 cookie 配置數組，需要手動附加到 response 中
-     * 這是為了解決 CodeIgniter redirect() 會覆蓋 cookies 的問題
-     *
-     * @param string $accessToken Access token
-     * @param string|null $refreshToken Refresh token (optional)
-     * @return array Cookie configurations for manual setting
-     */
-    private function setAuthCookie(string $accessToken, ?string $refreshToken = null): array
-    {
-        $isProduction = getenv('CI_ENVIRONMENT') === 'production';
-        $cookieDomain = getenv('COOKIE_DOMAIN', '');
-
-        $cookies = [];
-
-        // Access Token Cookie（短期有效）
-        $accessExpireSeconds = (int) getenv('JWT_ACCESS_TOKEN_EXPIRE', 900); // 預設 15 分鐘
-        $accessCookieConfig = [
-            'name' => 'access_token',
-            'value' => $accessToken,
-            'expire' => $accessExpireSeconds,
-            'path' => '/',
-            'secure' => $isProduction,
-            'httponly' => true,
-            'samesite' => 'Lax'
-        ];
-
-        if (!empty($cookieDomain)) {
-            $accessCookieConfig['domain'] = $cookieDomain;
-        }
-
-        $cookies[] = $accessCookieConfig;
-
-        // 詳細的調試日誌
-        log_message('info', '🍪 Setting access_token cookie: ' . json_encode([
-            'expires_in' => $accessExpireSeconds . 's',
-            'secure' => $accessCookieConfig['secure'],
-            'httponly' => $accessCookieConfig['httponly'],
-            'samesite' => $accessCookieConfig['samesite'],
-            'domain' => $accessCookieConfig['domain'] ?? '(not set)',
-            'path' => $accessCookieConfig['path'],
-            'token_preview' => substr($accessToken, 0, 30) . '...'
-        ]));
-
-        // Refresh Token Cookie（長期有效）
-        if ($refreshToken !== null) {
-            $refreshExpireSeconds = (int) getenv('JWT_REFRESH_TOKEN_EXPIRE', 2592000); // 預設 30 天
-            $refreshCookieConfig = [
-                'name' => 'refresh_token',
-                'value' => $refreshToken,
-                'expire' => $refreshExpireSeconds,
-                'path' => '/',
-                'secure' => $isProduction,
-                'httponly' => true,
-                'samesite' => 'Lax'
-            ];
-
-            if (!empty($cookieDomain)) {
-                $refreshCookieConfig['domain'] = $cookieDomain;
-            }
-
-            $cookies[] = $refreshCookieConfig;
-
-            log_message('info', '🍪 Setting refresh_token cookie: ' . json_encode([
-                'expires_in' => $refreshExpireSeconds . 's',
-                'secure' => $refreshCookieConfig['secure'],
-                'httponly' => $refreshCookieConfig['httponly'],
-                'samesite' => $refreshCookieConfig['samesite'],
-                'domain' => $refreshCookieConfig['domain'] ?? '(not set)',
-                'path' => $refreshCookieConfig['path']
-            ]));
-        }
-
-        return $cookies;
     }
 
     /**
@@ -1595,82 +1093,6 @@ class Auth extends BaseController
             }
 
             return $response;
-        }
-    }
-
-    /**
-     * 查詢 LINE 登入日誌（最近的錯誤）
-     * GET /auth/line/logs/errors
-     *
-     * @return ResponseInterface
-     */
-    public function lineLoginErrors()
-    {
-        try {
-            $limit = (int) ($this->request->getGet('limit') ?? 50);
-            $limit = min($limit, 100); // 最多 100 筆
-
-            $errors = $this->lineLoginLogModel->getRecentErrors($limit);
-
-            return $this->respond([
-                'success' => true,
-                'data' => $errors,
-                'count' => count($errors)
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Failed to get LINE login errors: ' . $e->getMessage());
-            return $this->fail('無法取得錯誤日誌', 500);
-        }
-    }
-
-    /**
-     * 查詢特定 session 的所有日誌
-     * GET /auth/line/logs/session/{sessionId}
-     *
-     * @param string $sessionId
-     * @return ResponseInterface
-     */
-    public function lineLoginSession(string $sessionId)
-    {
-        try {
-            $logs = $this->lineLoginLogModel->getSessionLogs($sessionId);
-
-            return $this->respond([
-                'success' => true,
-                'data' => $logs,
-                'count' => count($logs),
-                'session_id' => $sessionId
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Failed to get session logs: ' . $e->getMessage());
-            return $this->fail('無法取得日誌', 500);
-        }
-    }
-
-    /**
-     * 查詢特定 LINE User 的登入歷史
-     * GET /auth/line/logs/user/{lineUserId}
-     *
-     * @param string $lineUserId
-     * @return ResponseInterface
-     */
-    public function lineLoginUserHistory(string $lineUserId)
-    {
-        try {
-            $limit = (int) ($this->request->getGet('limit') ?? 50);
-            $limit = min($limit, 100);
-
-            $logs = $this->lineLoginLogModel->getUserLogs($lineUserId, $limit);
-
-            return $this->respond([
-                'success' => true,
-                'data' => $logs,
-                'count' => count($logs),
-                'line_user_id' => $lineUserId
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Failed to get user login history: ' . $e->getMessage());
-            return $this->fail('無法取得登入歷史', 500);
         }
     }
 }

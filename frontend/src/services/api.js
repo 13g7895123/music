@@ -10,21 +10,21 @@ const api = axios.create({
   withCredentials: true, // 允許發送 cookies (HTTP-only cookies)
 })
 
-// Request interceptor: 記錄請求詳情
+// 攔截器只記錄 method、url、status。
+// 請求與回應內容可能含 SSO ticket、link token 等憑證，不可印到 console（error 物件也含 config.data）。
 api.interceptors.request.use(
   (config) => {
     console.log('[API Request]', {
       method: config.method?.toUpperCase(),
-      url: config.url,
-      baseURL: config.baseURL,
-      withCredentials: config.withCredentials,
-      headers: config.headers,
-      data: config.data
+      url: config.url
     })
     return config
   },
   (error) => {
-    console.error('[API Request Error]', error)
+    console.error('[API Request Error]', {
+      method: error.config?.method?.toUpperCase(),
+      url: error.config?.url
+    })
     return Promise.reject(error)
   }
 )
@@ -49,21 +49,17 @@ const processQueue = (error, token = null) => {
 api.interceptors.response.use(
   (response) => {
     console.log('[API Response]', {
-      status: response.status,
-      statusText: response.statusText,
+      method: response.config.method?.toUpperCase(),
       url: response.config.url,
-      data: response.data,
-      headers: response.headers
+      status: response.status
     })
     return response
   },
   async (error) => {
     console.error('[API Response Error]', {
-      status: error.response?.status,
-      statusText: error.response?.statusText,
+      method: error.config?.method?.toUpperCase(),
       url: error.config?.url,
-      data: error.response?.data,
-      message: error.message
+      status: error.response?.status
     })
 
     const originalRequest = error.config
@@ -113,7 +109,7 @@ api.interceptors.response.use(
           throw new Error('Token refresh failed')
         }
       } catch (refreshError) {
-        console.error('[API] Token 刷新失敗', refreshError)
+        console.error('[API] Token 刷新失敗', { status: refreshError.response?.status })
         processQueue(refreshError, null)
 
         // 刷新失敗，觸發登出
@@ -327,6 +323,37 @@ export const publicPageService = {
 
   resetImage() {
     return api.delete('/public-page/image')
+  },
+}
+
+/**
+ * Portal SSO API 服務
+ *
+ * ticket 只能使用一次：exchange／link 帶 _retry 讓 401 攔截器不要刷新後重送。
+ */
+export const ssoService = {
+  getConfig() {
+    return api.get('/auth/sso/config')
+  },
+
+  exchange(ticket) {
+    return api.post('/auth/sso/exchange', { ticket }, { _retry: true })
+  },
+
+  getLink() {
+    return api.get('/auth/sso/link')
+  },
+
+  startLink() {
+    return api.post('/auth/sso/link/start')
+  },
+
+  link(ticket, linkToken) {
+    return api.post('/auth/sso/link', { ticket, link_token: linkToken }, { _retry: true })
+  },
+
+  unlink() {
+    return api.delete('/auth/sso/link')
   },
 }
 

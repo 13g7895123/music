@@ -7,8 +7,8 @@ import { useAuthStore } from '../stores/auth'
 async function requireAuth(to, from, next) {
   const authStore = useAuthStore()
 
-  // 如果尚未檢查認證狀態，先檢查
-  if (!authStore.isAuthenticated && !authStore.isLoading) {
+  // 尚未確認登入時先檢查；已有檢查在進行中則等它的結果，避免直接開啟或重新整理時誤判為未登入
+  if (!authStore.isAuthenticated) {
     await authStore.checkAuth()
   }
 
@@ -30,10 +30,16 @@ const routes = [
     component: () => import('../views/Home.vue')
   },
   {
-    path: '/line-logs',
-    name: 'LineLoginLogs',
-    component: () => import('../views/LineLoginLogs.vue')
-    // 不需要認證，公開頁面
+    path: '/sso/callback',
+    name: 'SsoCallback',
+    component: () => import('../views/SsoCallback.vue')
+    // 不需要認證：Portal 帶一次性 ticket 導回這裡
+  },
+  {
+    path: '/account',
+    name: 'AccountSettings',
+    component: () => import('../views/AccountSettings.vue'),
+    beforeEnter: requireAuth
   },
   {
     path: '/playlists',

@@ -31,29 +31,19 @@ $routes->group('api', static function ($routes) {
             $routes->post('logout', 'Auth::logout');               // 登出
             $routes->post('migrate-guest-data', 'Auth::migrateGuestData'); // 遷移訪客資料
         });
-    });
 
-    // LINE 登入 Log 路由（公開，不需認證）
-    $routes->group('auth/line/logs', static function ($routes) {
-        $routes->get('errors', 'Auth::lineLoginErrors');                    // 查詢錯誤日誌
-        $routes->get('session/(:segment)', 'Auth::lineLoginSession/$1');    // 查詢特定 session 的日誌
-        $routes->get('user/(:segment)', 'Auth::lineLoginUserHistory/$1');   // 查詢特定用戶的登入歷史
-    });
+        // Portal SSO
+        $routes->group('sso', static function ($routes) {
+            $routes->get('config', 'SsoController::config');       // 公開：是否啟用與登入網址
+            $routes->post('exchange', 'SsoController::exchange');  // 公開：以 ticket 登入
 
-    // LINE Login Debug API（完整診斷工具）
-    $routes->group('debug/line-login', static function ($routes) {
-        $routes->get('status', 'LineLoginDebug::status');                   // 系統狀態總覽
-        $routes->get('recent', 'LineLoginDebug::recent');                   // 最近的日誌
-        $routes->get('errors', 'LineLoginDebug::errors');                   // 錯誤日誌（詳細）
-        $routes->get('session/(:segment)', 'LineLoginDebug::session/$1');   // Session 完整流程
-        $routes->get('sessions', 'LineLoginDebug::sessions');               // 所有 Sessions
-        $routes->get('diagnostic', 'LineLoginDebug::diagnostic');           // 系統診斷資訊
-        $routes->get('error-summary', 'LineLoginDebug::errorSummary');      // 錯誤摘要統計
-        $routes->get('test-connection', 'LineLoginDebug::testConnection');  // 測試連接配置
-        $routes->get('test-jwt', 'LineLoginDebug::testJwtGeneration');      // 測試 JWT 生成功能
-        $routes->get('test-database', 'LineLoginDebug::testDatabaseConnection'); // 測試資料庫連接
-        $routes->get('diagnose-token', 'LineLoginDebug::diagnoseTokenGeneration'); // 診斷 Token 生成流程
-        $routes->get('diagnose-token/(:num)', 'LineLoginDebug::diagnoseTokenGeneration/$1'); // 診斷特定用戶的 Token 生成
+            $routes->group('', ['filter' => 'auth'], static function ($routes) {
+                $routes->get('link', 'SsoController::linkStatus');       // 綁定狀態
+                $routes->post('link/start', 'SsoController::linkStart'); // 取得 link token
+                $routes->post('link', 'SsoController::link');            // 完成綁定
+                $routes->delete('link', 'SsoController::unlink');        // 解除綁定
+            });
+        });
     });
 
     // 測試路由（僅開發環境）
@@ -137,6 +127,9 @@ $routes->group('api', static function ($routes) {
 // 必須在下面的 SPA catch-all 之前註冊
 $routes->get('showcase', 'Showcase::show');
 $routes->get('showcase/image', 'Showcase::image');
+
+// 未定義的 API 路徑一律回 JSON 404，不要落到 SPA catch-all（避免已刪除的除錯路由回 200）
+$routes->match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'api/(:any)', 'Home::apiNotFound');
 
 // 前端 SPA 路由 - 所有未匹配的路由重導到 index.html
 $routes->get('/', 'Home::index');

@@ -22,6 +22,17 @@ class Home extends BaseController
     }
 
     /**
+     * 未定義的 API 路徑（由 Routes 的 api catch-all 呼叫）
+     */
+    public function apiNotFound()
+    {
+        return $this->respond([
+            'success' => false,
+            'message' => '找不到 API 路由',
+        ], 404);
+    }
+
+    /**
      * GET /
      * 主頁 - 用於 SPA 應用
      */

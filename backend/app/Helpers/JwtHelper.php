@@ -10,14 +10,29 @@ use Exception;
 
 class JwtHelper
 {
+    /** 時鐘容忍秒數（與 PortalSso::CLOCK_LEEWAY 一致） */
+    private const LEEWAY_SECONDS = 5;
+
     private static string $secretKey;
     private static string $algorithm = 'HS256';
+
+    /**
+     * access／refresh／sso_link 共用 5 秒 leeway。
+     * WSL 等環境的系統時鐘可能短暫倒退，剛簽發的 token（nbf＝當下）
+     * 若完全不容忍會偶發 BeforeValidException。
+     */
+    private static function applyLeeway(): void
+    {
+        JWT::$leeway = self::LEEWAY_SECONDS;
+    }
 
     /**
      * 初始化 JWT 設定
      */
     private static function init(): void
     {
+        self::applyLeeway();
+
         if (!isset(self::$secretKey)) {
             // 使用 CodeIgniter 的 env() 函數，會自動檢查 $_ENV、$_SERVER 和 getenv()
             self::$secretKey = env('JWT_SECRET_KEY');
@@ -154,8 +169,8 @@ class JwtHelper
                 $payload['device_id'] = $deviceId;
             }
 
-            // 記錄 payload 資訊用於除錯
-            log_message('debug', 'Generating refresh token for user ' . $userId . ' with jti: ' . $jti . ' and expire seconds: ' . $expireSeconds);
+            // 記錄 payload 資訊用於除錯（不記錄 jti）
+            log_message('debug', 'Generating refresh token for user ' . $userId . ' with expire seconds: ' . $expireSeconds);
 
             $token = JWT::encode($payload, self::$secretKey, self::$algorithm);
 
@@ -175,12 +190,54 @@ class JwtHelper
                 'error_class' => get_class($e),
                 'has_secret_key' => !empty(self::$secretKey),
                 'algorithm' => self::$algorithm,
-                'expire_seconds' => $expireSeconds ?? null,
-                'jti' => $jti ?? null
+                'expire_seconds' => $expireSeconds ?? null
             ];
 
             log_message('error', 'Failed to generate refresh token: ' . json_encode($errorInfo));
             throw new Exception('Refresh token generation failed: ' . $e->getMessage(), 0, $e);
+        }
+    }
+
+    /**
+     * 生成 Portal SSO 綁定用 link token（HS256，10 分鐘）
+     *
+     * 與 access／refresh token 共用金鑰，但以 type 區隔：
+     * 這個 token 只能通過 verifyToken($token, 'sso_link')，不能當登入憑證。
+     *
+     * @param int $userId 目前登入的 Music 使用者 ID
+     * @return string
+     * @throws Exception
+     */
+    public static function generateSsoLinkToken(int $userId): string
+    {
+        try {
+            self::init();
+
+            $ttlSeconds = 600;
+            $issuedAt = time();
+            $payload = [
+                'iss' => env('app.baseURL') ?: 'http://localhost:8080',
+                'aud' => env('app.baseURL') ?: 'http://localhost:8080',
+                'iat' => $issuedAt,
+                'nbf' => $issuedAt,
+                'exp' => $issuedAt + $ttlSeconds,
+                'sub' => $userId,
+                'type' => 'sso_link',
+                'jti' => bin2hex(random_bytes(16)),
+            ];
+
+            $token = JWT::encode($payload, self::$secretKey, self::$algorithm);
+
+            if (count(explode('.', $token)) !== 3) {
+                throw new Exception('Generated SSO link token has invalid format');
+            }
+
+            log_message('debug', 'Generated SSO link token for user ' . $userId);
+
+            return $token;
+        } catch (Exception $e) {
+            log_message('error', 'Failed to generate SSO link token: ' . get_class($e));
+            throw new Exception('SSO link token generation failed: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -197,6 +254,15 @@ class JwtHelper
             self::init();
 
             $decoded = JWT::decode($token, new Key(self::$secretKey, self::$algorithm));
+
+            // firebase/php-jwt 只驗 nbf／exp；iat 另外用同樣的 leeway 檢查
+            if (isset($decoded->iat)) {
+                $now = JWT::$timestamp ?? time();
+                if (! is_numeric($decoded->iat) || (float) $decoded->iat > $now + self::LEEWAY_SECONDS) {
+                    log_message('warning', 'JWT iat is in the future');
+                    return null;
+                }
+            }
 
             // 檢查 token 類型
             if (isset($decoded->type) && $decoded->type !== $expectedType) {
@@ -226,6 +292,9 @@ class JwtHelper
     public static function decode(string $token): ?object
     {
         try {
+            // 與 verifyToken 共用 leeway；此方法只解 payload，不驗證時間或簽章
+            self::applyLeeway();
+
             $parts = explode('.', $token);
             if (count($parts) !== 3) {
                 return null;

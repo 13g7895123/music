@@ -190,7 +190,20 @@ onMounted(async () => {
   }
 
   .nav-right {
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-end;
     gap: var(--space-2);
+  }
+
+  /* 登入後連結較多：在列內橫向捲動，讓帳號選單保持在畫面內 */
+  .nav-links {
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .nav-link {
+    flex-shrink: 0;
   }
 
   .nav-link {

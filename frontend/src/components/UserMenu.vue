@@ -7,20 +7,28 @@
 
     <!-- 已登入狀態 -->
     <div v-else-if="authStore.isAuthenticated" class="user-info">
-      <!-- 用戶頭像 -->
-      <img
-        v-if="authStore.userAvatar"
-        :src="authStore.userAvatar"
-        :alt="authStore.userDisplayName"
-        class="user-avatar"
-        @error="handleAvatarError"
-      />
-      <div v-else class="user-avatar-placeholder">
-        {{ getInitial(authStore.userDisplayName) }}
-      </div>
-
-      <!-- 用戶名稱 -->
-      <span class="user-name">{{ authStore.userDisplayName }}</span>
+      <!-- 頭像與名稱：進入帳號設定 -->
+      <router-link
+        to="/account"
+        class="account-link"
+        title="帳號設定"
+        :aria-label="`帳號設定：${authStore.userDisplayName}`"
+      >
+        <img
+          v-if="authStore.userAvatar"
+          :src="authStore.userAvatar"
+          alt=""
+          class="user-avatar"
+          @error="handleAvatarError"
+        >
+        <span
+          v-else
+          class="user-avatar-placeholder"
+        >
+          {{ getInitial(authStore.userDisplayName) }}
+        </span>
+        <span class="user-name">{{ authStore.userDisplayName }}</span>
+      </router-link>
 
       <!-- 登出按鈕 -->
       <button
@@ -39,7 +47,11 @@
     </div>
 
     <!-- 未登入狀態 -->
-    <div v-else class="guest-actions">
+    <div
+      v-else
+      class="guest-actions"
+      :class="{ 'has-portal': portalLoginUrl }"
+    >
       <button
         class="login-button"
         @click="handleLogin"
@@ -54,15 +66,28 @@
         </svg>
         {{ loginButtonText }}
       </button>
+      <button
+        v-if="portalLoginUrl"
+        type="button"
+        class="portal-button"
+        @click="handlePortalLogin"
+      >
+        Portal 登入
+      </button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, computed } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
+import { ssoService } from '../services/api'
+import { clearPendingLink } from '../utils/ssoLink'
 
 const authStore = useAuthStore()
+
+// Portal 登入網址；空字串表示 SSO 未啟用或設定讀取失敗，只顯示 LINE 登入
+const portalLoginUrl = ref('')
 
 /**
  * 登入按鈕文字（根據認證模式顯示）
@@ -77,13 +102,33 @@ const loginButtonText = computed(() => {
  */
 onMounted(async () => {
   await authStore.checkAuth()
+  if (!authStore.isAuthenticated) {
+    await loadSsoConfig()
+  }
 })
+
+async function loadSsoConfig() {
+  try {
+    const { data } = await ssoService.getConfig()
+    portalLoginUrl.value = (data.data?.enabled && data.data.login_url) || ''
+  } catch {
+    portalLoginUrl.value = ''
+  }
+}
 
 /**
  * 處理登入
  */
 function handleLogin() {
   authStore.login()
+}
+
+/**
+ * Portal 登入：先清掉殘留的 link token，避免 callback 誤判為綁定流程
+ */
+function handlePortalLogin() {
+  clearPendingLink()
+  window.location.href = portalLoginUrl.value
 }
 
 /**
@@ -155,6 +200,18 @@ function handleAvatarError(event) {
 
 .user-info:hover {
   background-color: #eeeeee;
+}
+
+.account-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-full, 9999px);
 }
 
 .user-avatar,
@@ -255,6 +312,29 @@ function handleAvatarError(event) {
   box-shadow: 0 2px 6px rgba(0, 185, 0, 0.3);
 }
 
+.portal-button {
+  padding: 0.625rem 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink-700);
+  background: var(--surface);
+  border: 1px solid var(--cream-400);
+  border-radius: var(--radius-full, 9999px);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.portal-button:hover {
+  background: var(--cream-200);
+}
+
+.has-portal .login-button,
+.has-portal .portal-button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
 .line-icon {
   width: 20px;
   height: 20px;
@@ -278,6 +358,19 @@ function handleAvatarError(event) {
 
   .login-button span {
     display: none;
+  }
+
+  .guest-actions {
+    gap: 0.5rem;
+  }
+
+  .portal-button {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+  }
+
+  .has-portal .login-button {
+    padding: 0.5rem 0.75rem;
   }
 }
 </style>

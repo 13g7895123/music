@@ -37,9 +37,12 @@ class CorsFilter implements FilterInterface
         // 調試日誌：記錄 filter 執行情況
         log_message('debug', '🔍 CorsFilter after() - Origin: ' . ($origin ?? 'null'));
 
-        // 檢查 response 中是否有 Set-Cookie
-        $cookies = $response->getHeader('Set-Cookie');
-        log_message('debug', '🍪 CorsFilter after() - Set-Cookie headers: ' . json_encode($cookies ? $cookies->getValue() : 'none'));
+        // 只記錄 cookie 名稱與數量，不記錄值（access／refresh token 會經過這裡）
+        $cookieNames = array_map(
+            static fn ($cookie) => $cookie->getName(),
+            $response->getCookies()
+        );
+        log_message('debug', '🍪 CorsFilter after() - Set-Cookie: ' . json_encode($cookieNames));
 
         // 只在有 origin 且在允許清單中時設置 CORS headers
         if ($origin && $this->isAllowedOrigin($origin)) {

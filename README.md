@@ -204,6 +204,80 @@ GitHub Actions 有兩條 pipeline：
 > 首次部署會由 migration 建立 `public_page_settings`，預設為**開啟、不限來源**。
 > 若只想讓特定 IP 瀏覽，請先到設定頁填入白名單。
 
+## Portal 單一登入（SSO）
+
+已用 LINE 登入的帳號可以把 Portal 帳號綁定到本站，之後可從 Portal 直接登入。
+Portal 是身分提供者，以 Ed25519 私鑰簽發 60 秒的一次性 ticket（JWS，`alg=EdDSA`）；
+本站只持有公鑰，且只接受**明確綁定過**的 Portal 帳號，不自動建立帳號、不依名稱比對。
+協定定義見 Portal 的 `skills/portal-sso/SKILL.md`。
+
+### 設定（env）
+
+| 變數 | 說明 |
+| --- | --- |
+| `SSO_PUBLIC_KEY` | Portal 公鑰。**建議貼「PEM 本體的 base64」單行**（無空白，不會觸發 `.env` 解析問題）；也接受單行 PEM（換行寫成 `\n`）。必須是 Ed25519 SPKI（DER 44 bytes）。**留空＝停用** |
+| `SSO_ISSUER` | 與 Portal 的 issuer 完全相同 |
+| `SSO_AUDIENCE` | 預設 `music`，需與 Portal「SSO 管理」設定的 audience 相同 |
+| `SSO_PORTAL_URL` | 導向 Portal 的網址；留空沿用 `SSO_ISSUER` |
+
+公鑰轉成建議格式：
+
+```bash
+grep -v -- '-----' sso_ed25519.pub.pem | tr -d '\n'; echo
+```
+
+`scripts/deploy.sh` 同步 `docker/.env` 到 `backend/.env` 時，會自動為 `SSO_PUBLIC_KEY`
+加上單引號，避免本機 CI4 DotEnv 因值含空白而啟動失敗。
+
+公鑰有值但格式錯誤（或缺少 `SSO_ISSUER`）時，SSO 會停用並寫 error log，LINE 登入不受影響。
+停用時 `GET /api/auth/sso/config` 回 `enabled: false`，網站行為與未導入 SSO 前相同。
+上線時記得一併更換 `JWT_SECRET_KEY`（≥ 32 字元），所有人需重新登入。
+
+### API
+
+所有回應格式為 `{ success, message, data }`，錯誤另帶 `code`，並附 `Cache-Control: no-store`。
+業務錯誤**不使用 401**（401 只保留給 `auth` filter 的未登入）。
+
+| Method | Path | 驗證 | 說明 |
+| --- | --- | --- | --- |
+| GET | `/api/auth/sso/config` | 無 | `{ enabled, login_url }` |
+| POST | `/api/auth/sso/exchange` | 無 | `{ ticket }`：登入並設定與 LINE 登入相同的 cookie，回傳 `{ user }` |
+| GET | `/api/auth/sso/link` | 登入 | `{ linked, portal_name, linked_at, last_login_at }` |
+| POST | `/api/auth/sso/link/start` | 登入 | `{ login_url, link_token }`（link token 10 分鐘） |
+| POST | `/api/auth/sso/link` | 登入 | `{ ticket, link_token }`：建立綁定 |
+| DELETE | `/api/auth/sso/link` | 登入 | 解除綁定（沒有綁定也回成功） |
+
+錯誤碼：`sso_disabled` 503、`invalid_request` 400、`invalid_ticket` 400、`ticket_used` 409、
+`not_linked` 403、`account_disabled` 403、`invalid_link_token` 403、
+`portal_already_linked` 409、`user_already_linked` 409。
+
+### 驗證流程
+
+1. 驗 ticket：`alg=EdDSA` → 公鑰驗章 → `iss`／`aud`／`exp`／`nbf`／`iat`（容忍 5 秒）
+   → `sub`／`jti` → 拒絕任何非空 `typ`（Portal 用同一把金鑰簽 agent 票券）。
+2. 通過後才以 `INSERT IGNORE` 消耗 `jti`；重放回 `ticket_used`。
+3. 綁定時先驗 link token（HS256、type `sso_link`、`sub` 必須是目前登入者），再驗並消耗 ticket。
+4. 綁定衝突由 DB UNIQUE 判定（併發安全）；同一組重複綁定視為成功。
+5. 軟刪除或非 `active` 的使用者不可用 SSO 登入（恢復仍走 LINE）。
+
+### 測試
+
+```bash
+# 後端單元測試（於 backend/，需先 composer install）
+cd backend && vendor/bin/phpunit
+
+# HTTP／migration 整合測試（拋棄式 docker，需 Docker）
+cd backend && tests/integration/run.sh
+```
+
+整合測試只會建立／刪除 `music-sso-test-*` 容器與網路，使用 `mariadb:10.6`，
+不會動到既有容器或正式資料。
+
+### 停用與回滾
+
+清空 `SSO_PUBLIC_KEY` 並重啟 backend 即停用 SSO；既有綁定資料與新資料表可保留。
+`user_sso_identities`、`sso_consumed_tickets` 可安全留在資料庫。
+
 ## 開發指南
 
 詳見 `/specs/002-playlist-database/` 中的規劃文件：

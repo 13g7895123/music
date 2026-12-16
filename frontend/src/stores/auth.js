@@ -16,10 +16,25 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Actions
 
+  // 進行中的認證檢查
+  let pendingCheck = null
+
   /**
    * 檢查當前認證狀態
+   *
+   * 同時呼叫時共用同一次檢查：SSO callback 必須能等到所有檢查（含 token 刷新）結束
+   * 才兌換 ticket，否則較晚回來的刷新結果會蓋掉剛建立的登入狀態。
    */
-  async function checkAuth() {
+  function checkAuth() {
+    if (!pendingCheck) {
+      pendingCheck = runAuthCheck().finally(() => {
+        pendingCheck = null
+      })
+    }
+    return pendingCheck
+  }
+
+  async function runAuthCheck() {
     isLoading.value = true
     console.log('[Auth] 開始 checkAuth...')
 
