@@ -14,6 +14,7 @@ use CodeIgniter\Filters\SecureHeaders;
 use App\Filters\ApiTokenFilter;
 use App\Filters\AuthFilter;
 use App\Filters\CorsFilter;
+use App\Filters\DevOnlyFilter;
 
 class Filters extends BaseFilters
 {
@@ -38,6 +39,7 @@ class Filters extends BaseFilters
         'performance'   => PerformanceMetrics::class,
         'auth'          => AuthFilter::class,
         'apitoken'      => ApiTokenFilter::class,
+        'devonly'       => DevOnlyFilter::class,
     ];
 
     /**

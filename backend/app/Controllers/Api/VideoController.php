@@ -125,20 +125,32 @@ class VideoController extends ResourceController
                 return $this->fail('缺少必填欄位: video_id, title, youtube_url', 422);
             }
 
-            // 自動設定 user_id
-            $data['user_id'] = $userId;
+            // 只保留允許的影片欄位；user_id 一律由登入者決定，不採用請求內容的 id / user_id / deleted_at
+            $allowedFields = [
+                'video_id',
+                'title',
+                'description',
+                'duration',
+                'thumbnail_url',
+                'youtube_url',
+                'channel_id',
+                'channel_name',
+                'published_at',
+            ];
+            $payload = [];
+            foreach ($allowedFields as $field) {
+                if (is_array($data) && array_key_exists($field, $data)) {
+                    $payload[$field] = $data[$field];
+                }
+            }
 
-            // 檢查該使用者是否已有此影片
-            if ($this->model->findByYoutubeId($data['video_id'], $userId)) {
+            $result = $this->model->addOrRestore((int) $userId, $payload);
+
+            if ($result['status'] === 'exists') {
                 return $this->fail('該 YouTube 影片已存在於您的影片庫', 409);
             }
 
-            if (!$this->model->insert($data)) {
-                return $this->fail('建立失敗: ' . implode(', ', $this->model->errors()), 400);
-            }
-
-            $id = $this->model->getInsertID();
-            $video = $this->model->find($id);
+            $video = $result['video'];
 
             return $this->respondCreated(api_success($video, '建立成功'), 201);
         } catch (\Exception $e) {

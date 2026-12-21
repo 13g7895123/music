@@ -174,6 +174,7 @@ class ExtensionController extends Controller
 
         $model = new VideoModel();
 
+        // 先檢查未刪除的影片，避免重複請求還要呼叫 oEmbed
         $existing = $model->findByYoutubeId($videoId, $userId);
         if ($existing) {
             return $this->respond(api_error('該影片已存在於您的影片庫', 409, ['video' => $existing]), 409);
@@ -185,30 +186,46 @@ class ExtensionController extends Controller
 
         if ($title === '' || $channelName === '') {
             $info = $this->fetchOEmbed($videoId);
-            $title = $title !== '' ? $title : ($info['title'] ?? '');
-            $channelName = $channelName !== '' ? $channelName : ($info['author_name'] ?? '');
-            $thumbnailUrl = $thumbnailUrl !== '' ? $thumbnailUrl : ($info['thumbnail_url'] ?? '');
+            $title = $title !== '' ? $title : (string) ($info['title'] ?? '');
+            $channelName = $channelName !== '' ? $channelName : (string) ($info['author_name'] ?? '');
+            $thumbnailUrl = $thumbnailUrl !== '' ? $thumbnailUrl : (string) ($info['thumbnail_url'] ?? '');
         }
 
         $duration = isset($data['duration']) && is_numeric($data['duration'])
             ? (int) floor((float) $data['duration'])
             : null;
 
-        $insert = [
-            'user_id' => $userId,
+        // 只放入實際送來（或抓取到）的欄位；還原時未送出的欄位保留原值
+        $fields = [
             'video_id' => $videoId,
-            'title' => mb_substr($title !== '' ? $title : '未知標題', 0, 255),
             'youtube_url' => "https://www.youtube.com/watch?v={$videoId}",
-            'thumbnail_url' => $thumbnailUrl !== '' ? $thumbnailUrl : "https://i.ytimg.com/vi/{$videoId}/hqdefault.jpg",
-            'channel_name' => $channelName !== '' ? mb_substr($channelName, 0, 255) : null,
-            'duration' => $duration > 0 ? $duration : null,
         ];
-
-        if (!$model->insert($insert)) {
-            return $this->fail('建立失敗: ' . implode(', ', $model->errors()), 400);
+        if ($title !== '') {
+            $fields['title'] = mb_substr($title, 0, 255);
+        }
+        if ($thumbnailUrl !== '') {
+            $fields['thumbnail_url'] = $thumbnailUrl;
+        }
+        if ($channelName !== '') {
+            $fields['channel_name'] = mb_substr($channelName, 0, 255);
+        }
+        if ($duration !== null && $duration > 0) {
+            $fields['duration'] = $duration;
         }
 
-        $video = $model->find($model->getInsertID());
+        // 僅新增時使用的預設值
+        $insertDefaults = [
+            'title' => '未知標題',
+            'thumbnail_url' => "https://i.ytimg.com/vi/{$videoId}/hqdefault.jpg",
+        ];
+
+        $result = $model->addOrRestore((int) $userId, $fields, $insertDefaults);
+
+        if ($result['status'] === 'exists') {
+            return $this->respond(api_error('該影片已存在於您的影片庫', 409, ['video' => $result['video']]), 409);
+        }
+
+        $video = $result['video'];
 
         return $this->respondCreated(api_success($video, '已加入影片庫', 201));
     }

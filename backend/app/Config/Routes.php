@@ -33,15 +33,15 @@ $routes->group('api', static function ($routes) {
         });
     });
 
-    // LINE 登入 Log 路由（公開，不需認證）
-    $routes->group('auth/line/logs', static function ($routes) {
+    // LINE 登入 Log 路由（僅開發／測試環境，不需認證）
+    $routes->group('auth/line/logs', ['filter' => 'devonly'], static function ($routes) {
         $routes->get('errors', 'Auth::lineLoginErrors');                    // 查詢錯誤日誌
         $routes->get('session/(:segment)', 'Auth::lineLoginSession/$1');    // 查詢特定 session 的日誌
         $routes->get('user/(:segment)', 'Auth::lineLoginUserHistory/$1');   // 查詢特定用戶的登入歷史
     });
 
-    // LINE Login Debug API（完整診斷工具）
-    $routes->group('debug/line-login', static function ($routes) {
+    // LINE Login Debug API（完整診斷工具，僅開發／測試環境）
+    $routes->group('debug/line-login', ['filter' => 'devonly'], static function ($routes) {
         $routes->get('status', 'LineLoginDebug::status');                   // 系統狀態總覽
         $routes->get('recent', 'LineLoginDebug::recent');                   // 最近的日誌
         $routes->get('errors', 'LineLoginDebug::errors');                   // 錯誤日誌（詳細）

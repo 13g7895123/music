@@ -368,49 +368,118 @@ class Playlists extends BaseController
             return $this->fail('缺少參數', 400);
         }
 
-        // 驗證播放清單是否屬於該會員
-        $playlist = $this->playlistModel
-            ->where('id', $playlistId)
-            ->where('user_id', $userId)
-            ->first();
+        $db = db_connect();
 
-        if (!$playlist) {
-            return $this->fail('找不到該播放清單或無權限移除', 404);
-        }
+        try {
+            if (!$db->transBegin()) {
+                throw new \RuntimeException('無法開始 transaction');
+            }
 
-        // 驗證項目是否存在
-        $item = $this->playlistItemModel
-            ->where('id', $itemId)
-            ->where('playlist_id', $playlistId)
-            ->first();
+            // 先鎖定播放清單列，讓同一清單的移除請求互斥
+            $playlistResult = $db->query(
+                'SELECT `id` FROM `playlists`
+                  WHERE `id` = ? AND `user_id` = ? AND `deleted_at` IS NULL
+                  FOR UPDATE',
+                [$playlistId, $userId]
+            );
 
-        if (!$item) {
-            return $this->fail('找不到該項目', 404);
-        }
+            if ($playlistResult === false) {
+                throw new \RuntimeException('查詢播放清單失敗');
+            }
 
-        $removedPosition = $item->position;
+            $playlist = $playlistResult->getRowArray();
 
-        // 刪除項目
-        $deleted = $this->playlistItemModel->delete($itemId);
+            if (!$playlist) {
+                $db->transRollback();
 
-        if (!$deleted) {
+                return $this->fail('找不到該播放清單或無權限移除', 404);
+            }
+
+            // 在鎖定後重新讀取項目的 position
+            $itemResult = $db->query(
+                'SELECT `id`, `position` FROM `playlist_items`
+                  WHERE `id` = ? AND `playlist_id` = ?
+                  FOR UPDATE',
+                [$itemId, $playlistId]
+            );
+
+            if ($itemResult === false) {
+                throw new \RuntimeException('查詢項目失敗');
+            }
+
+            $item = $itemResult->getRowArray();
+
+            if (!$item) {
+                $db->transRollback();
+
+                return $this->fail('找不到該項目', 404);
+            }
+
+            $removedPosition = (int) $item['position'];
+
+            // 刪除項目
+            $deleted = $db->query(
+                'DELETE FROM `playlist_items` WHERE `id` = ? AND `playlist_id` = ?',
+                [$itemId, $playlistId]
+            );
+
+            if ($deleted === false) {
+                throw new \RuntimeException('刪除項目失敗');
+            }
+
+            // 依 position 由小到大遞補，避免撞 (playlist_id, position) 唯一鍵
+            $shifted = $db->query(
+                'UPDATE `playlist_items`
+                    SET `position` = `position` - 1
+                  WHERE `playlist_id` = ? AND `position` > ?
+                  ORDER BY `position` ASC',
+                [$playlistId, $removedPosition]
+            );
+
+            if ($shifted === false) {
+                throw new \RuntimeException('調整項目順序失敗');
+            }
+
+            // 更新播放清單項目計數
+            $countResult = $db->query(
+                'SELECT COUNT(*) AS `cnt` FROM `playlist_items` WHERE `playlist_id` = ?',
+                [$playlistId]
+            );
+
+            if ($countResult === false) {
+                throw new \RuntimeException('計算項目數量失敗');
+            }
+
+            $countRow = $countResult->getRowArray();
+            $itemCount = (int) ($countRow['cnt'] ?? 0);
+
+            $countUpdated = $db->query(
+                'UPDATE `playlists`
+                    SET `item_count` = ?, `updated_at` = ?
+                  WHERE `id` = ? AND `user_id` = ?',
+                [$itemCount, date('Y-m-d H:i:s'), $playlistId, $userId]
+            );
+
+            if ($countUpdated === false) {
+                throw new \RuntimeException('更新項目計數失敗');
+            }
+
+            if ($db->transStatus() === false) {
+                throw new \RuntimeException('transaction status failed');
+            }
+
+            $db->transCommit();
+
+            return $this->respond([
+                'success' => true,
+                'message' => '項目已移除'
+            ]);
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', "removeItem failed for user={$userId} playlist={$playlistId} item={$itemId}: {$e->getMessage()}");
+
             return $this->fail('移除項目失敗', 500);
         }
-
-        // 調整後續項目的 position
-        $this->playlistItemModel
-            ->where('playlist_id', $playlistId)
-            ->where('position >', $removedPosition)
-            ->set('position', 'position - 1', false)
-            ->update();
-
-        // 更新播放清單項目計數
-        $this->playlistModel->updateItemCount($playlistId);
-
-        return $this->respond([
-            'success' => true,
-            'message' => '項目已移除'
-        ]);
     }
 
     /**

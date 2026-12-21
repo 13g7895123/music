@@ -126,14 +126,42 @@ export const usePlaylistStore = defineStore('playlist', () => {
     }
   }
 
-  const removeItemFromPlaylist = async (playlistId, videoId) => {
+  const removeItemFromPlaylist = async (playlistId, playlistItemId) => {
     loading.value = true
     error.value = null
     try {
-      await playlistService.removeItemFromPlaylist(playlistId, videoId)
-      playlistItems.value = playlistItems.value.filter((i) => i.id !== videoId)
-      if (selectedPlaylist.value?.id === playlistId) {
-        selectedPlaylist.value.item_count = Math.max(0, (selectedPlaylist.value.item_count || 1) - 1)
+      await playlistService.removeItemFromPlaylist(playlistId, playlistItemId)
+
+      const targetItemId = String(playlistItemId)
+      let removedCount = 0
+      const hasItemsArray = Array.isArray(playlistItems.value)
+      if (hasItemsArray) {
+        const prevLen = playlistItems.value.length
+        const nextItems = playlistItems.value.filter(
+          (i) => i == null || i.playlist_item_id == null || String(i.playlist_item_id) !== targetItemId
+        )
+        removedCount = prevLen - nextItems.length
+        playlistItems.value = nextItems
+      }
+
+      if (
+        selectedPlaylist.value &&
+        selectedPlaylist.value.id != null &&
+        playlistId != null &&
+        String(selectedPlaylist.value.id) === String(playlistId)
+      ) {
+        const rawCount = selectedPlaylist.value.item_count
+        const baseCount =
+          rawCount === undefined || rawCount === null || Number.isNaN(Number(rawCount))
+            ? (hasItemsArray ? playlistItems.value.length + removedCount : 1)
+            : Number(rawCount)
+        const decrement =
+          removedCount > 0 ? removedCount : !hasItemsArray || playlistItems.value.length === 0 ? 1 : 0
+        selectedPlaylist.value = {
+          ...selectedPlaylist.value,
+          ...(hasItemsArray ? { items: playlistItems.value } : {}),
+          item_count: Math.max(0, baseCount - decrement),
+        }
       }
     } catch (err) {
       error.value = err.message || '移除項目失敗'

@@ -63,7 +63,7 @@
         <div v-else class="videos-list">
           <div
             v-for="(item, index) in items"
-            :key="item.id"
+            :key="item.playlist_item_id ?? item.id"
             :class="['video-item', { 'is-current': index === currentIndex }]"
             @click="selectVideo(index)"
           >
@@ -77,7 +77,7 @@
             </div>
             <div class="video-actions" v-if="!isSystemPlaylist">
               <button
-                @click.stop="removeVideo(item.video_id)"
+                @click.stop="removeVideo(item)"
                 class="btn-remove"
                 v-tooltip="'從播放清單移除'"
                 aria-label="移除影片"
@@ -105,7 +105,9 @@
             </div>
             <div class="modal-footer">
               <button @click="cancelRemove" class="btn btn-secondary">取消</button>
-              <button @click="confirmRemove" class="btn btn-danger">移除</button>
+              <button @click="confirmRemove" :disabled="isRemoving" class="btn btn-danger">
+                {{ isRemoving ? '移除中...' : '移除' }}
+              </button>
             </div>
           </div>
         </div>
@@ -115,7 +117,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useVideoStore } from '@/stores/videoStore'
@@ -225,7 +227,7 @@ onMounted(async () => {
       const playlistData = await playlistStore.getPlaylist(playlistId)
       if (playlistData) {
         playlist.value = playlistData
-        items.value = playlistData.items || []
+        items.value = Array.isArray(playlistData.items) ? playlistData.items : []
         console.log('PlaylistDetail: Loaded playlist:', playlistData.name, 'with', items.value.length, 'items')
       }
     }
@@ -287,42 +289,75 @@ const togglePlayback = () => {
 }
 
 const showDeleteModal = ref(false)
-const deletingVideoId = ref(null)
+const deletingItem = ref(null)
+const isRemoving = ref(false)
+let isUnmounted = false
 
-const removeVideo = (videoId) => {
-  deletingVideoId.value = videoId
+onUnmounted(() => {
+  isUnmounted = true
+})
+
+const removeVideo = (item) => {
+  if (isRemoving.value) return
+  if (
+    !item ||
+    item.playlist_item_id === undefined ||
+    item.playlist_item_id === null ||
+    item.playlist_item_id === ''
+  ) {
+    return
+  }
+  deletingItem.value = item
   showDeleteModal.value = true
 }
 
 const confirmRemove = async () => {
-  if (!deletingVideoId.value) return
+  if (isRemoving.value) return
+  const targetItem = deletingItem.value
+  if (
+    !targetItem ||
+    targetItem.playlist_item_id === undefined ||
+    targetItem.playlist_item_id === null ||
+    targetItem.playlist_item_id === ''
+  ) {
+    return
+  }
+
+  const targetPlaylistId = route.params.id ?? playlist.value?.id
+  isRemoving.value = true
 
   try {
-    const playlistId = route.params.id
-    await playlistStore.removeItemFromPlaylist(playlistId, deletingVideoId.value)
+    await playlistStore.removeItemFromPlaylist(targetPlaylistId, targetItem.playlist_item_id)
 
-    // Remove from local items array
-    const index = items.value.findIndex(item => item.video_id === deletingVideoId.value)
-    if (index > -1) {
-      items.value.splice(index, 1)
-    }
-    // Update playlist item count
-    if (playlist.value) {
-      playlist.value.item_count = Math.max(0, (playlist.value.item_count || 1) - 1)
+    const currentPlayerPlaylistId = globalPlayerStore.currentPlaylist?.id
+    if (
+      currentPlayerPlaylistId !== undefined &&
+      currentPlayerPlaylistId !== null &&
+      String(currentPlayerPlaylistId) !== '' &&
+      String(currentPlayerPlaylistId) === String(targetPlaylistId) &&
+      targetItem.video_id
+    ) {
+      await globalPlayerStore.removeFromQueue(targetItem.video_id)
     }
 
     toast.success('影片已從播放清單移除')
-    showDeleteModal.value = false
-    deletingVideoId.value = null
+    if (!isUnmounted) {
+      showDeleteModal.value = false
+      deletingItem.value = null
+    }
   } catch (error) {
     console.error('Failed to remove video:', error)
-    toast.error('移除影片失敗: ' + error.message)
+    toast.error('移除影片失敗: ' + (error?.message || '未知錯誤'))
+  } finally {
+    if (!isUnmounted) {
+      isRemoving.value = false
+    }
   }
 }
 
 const cancelRemove = () => {
   showDeleteModal.value = false
-  deletingVideoId.value = null
+  deletingItem.value = null
 }
 
 const formatDate = (date) => {
@@ -652,6 +687,11 @@ const formatDuration = (seconds) => {
   font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition: all var(--transition-fast);
+}
+
+.modal-footer .btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-secondary {
