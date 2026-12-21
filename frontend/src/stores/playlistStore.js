@@ -12,6 +12,7 @@ export const usePlaylistStore = defineStore('playlist', () => {
   const currentPage = ref(1)
   const perPage = ref(20)
   const total = ref(0)
+  const syncedRemovedByPlaylist = new Map()
 
   // Computed
   const totalPages = computed(() => Math.ceil(total.value / perPage.value))
@@ -25,6 +26,7 @@ export const usePlaylistStore = defineStore('playlist', () => {
       playlists.value = response.data.data
       currentPage.value = page
       total.value = response.data.pagination?.total || 0
+      syncedRemovedByPlaylist.clear()
     } catch (err) {
       error.value = err.message || '無法載入播放清單'
       console.error('Error fetching playlists:', err)
@@ -159,6 +161,68 @@ export const usePlaylistStore = defineStore('playlist', () => {
 
   const clearError = () => {
     error.value = null
+  }
+
+  /**
+   * 依 YouTube video_id 同步移除本地播放清單項目與數量（可重複執行，不重複扣減）
+   */
+  const syncRemovedVideo = (youtubeVideoId, affectedPlaylists = []) => {
+    if (!youtubeVideoId) return
+
+    if (Array.isArray(playlistItems.value)) {
+      const prevItemsLen = playlistItems.value.length
+      const nextItems = playlistItems.value.filter((item) => item?.video_id !== youtubeVideoId)
+      if (nextItems.length !== prevItemsLen) {
+        playlistItems.value = nextItems
+        if (selectedPlaylist.value) {
+          const removedCount = prevItemsLen - nextItems.length
+          const rawCount = selectedPlaylist.value.item_count
+          const baseCount =
+            rawCount === undefined || rawCount === null || Number.isNaN(Number(rawCount))
+              ? prevItemsLen
+              : Number(rawCount)
+          selectedPlaylist.value = {
+            ...selectedPlaylist.value,
+            items: nextItems,
+            item_count: Math.max(0, baseCount - removedCount),
+          }
+        }
+      }
+    }
+
+    if (
+      Array.isArray(affectedPlaylists) &&
+      affectedPlaylists.length > 0 &&
+      Array.isArray(playlists.value) &&
+      playlists.value.length > 0
+    ) {
+      const affectedIdsToDecrement = new Set()
+      for (const pl of affectedPlaylists) {
+        const plId = pl?.id
+        if (plId === undefined || plId === null) continue
+        const plKey = String(plId)
+        let removedSet = syncedRemovedByPlaylist.get(plKey)
+        if (!removedSet) {
+          removedSet = new Set()
+          syncedRemovedByPlaylist.set(plKey, removedSet)
+        }
+        if (!removedSet.has(youtubeVideoId)) {
+          removedSet.add(youtubeVideoId)
+          affectedIdsToDecrement.add(plKey)
+        }
+      }
+
+      if (affectedIdsToDecrement.size > 0) {
+        playlists.value = playlists.value.map((pl) => {
+          if (!affectedIdsToDecrement.has(String(pl.id))) return pl
+          const currentCount = Number(pl.item_count) || 0
+          return {
+            ...pl,
+            item_count: Math.max(0, currentCount - 1),
+          }
+        })
+      }
+    }
   }
 
   /**
@@ -374,6 +438,7 @@ export const usePlaylistStore = defineStore('playlist', () => {
     removeItemFromPlaylist,
     reorderItems,
     clearError,
+    syncRemovedVideo,
     exportPlaylists,
     importPlaylists,
   }

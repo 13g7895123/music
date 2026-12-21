@@ -70,7 +70,7 @@ export const useGlobalPlayerStore = defineStore('globalPlayer', () => {
   const transitionToIndex = async (targetIndex) => {
     isPlaying.value = false
     currentIndex.value = targetIndex
-    currentVideo.value = currentPlaylist.value.items[targetIndex]
+    currentVideo.value = { ...currentPlaylist.value.items[targetIndex] }
     await nextTick()
     isPlaying.value = true
   }
@@ -84,7 +84,7 @@ export const useGlobalPlayerStore = defineStore('globalPlayer', () => {
 
   // Actions
   const playVideo = (videoInfo) => {
-    currentVideo.value = videoInfo
+    currentVideo.value = videoInfo ? { ...videoInfo } : null
     currentPlaylist.value = null
     currentIndex.value = 0
     resetNavigationHistory()
@@ -99,7 +99,7 @@ export const useGlobalPlayerStore = defineStore('globalPlayer', () => {
     }
     currentPlaylist.value = playlist
     currentIndex.value = startIndex
-    currentVideo.value = playlist.items[startIndex]
+    currentVideo.value = { ...playlist.items[startIndex] }
     resetNavigationHistory()
     if (shuffleEnabled.value) refillShuffleBag(startIndex)
     isPlaying.value = true
@@ -225,6 +225,102 @@ export const useGlobalPlayerStore = defineStore('globalPlayer', () => {
     isMinimized.value = false
   }
 
+  /**
+   * 從目前播放佇列移除所有符合 video_id 的項目，並重新對應導覽索引。
+   * 不可直接 mutate 原 items 陣列（因為可能與 PlaylistDetail 共用參照）。
+   */
+  const removeFromQueue = async (videoId) => {
+    if (!videoId) return
+
+    if (!currentPlaylist.value) {
+      if (currentVideo.value?.video_id === videoId) {
+        clear()
+      }
+      return
+    }
+
+    const oldItems = currentPlaylist.value.items || []
+    const removedIndices = new Set()
+    const newItems = []
+    const indexMap = new Map()
+
+    for (let i = 0; i < oldItems.length; i++) {
+      if (oldItems[i]?.video_id === videoId) {
+        removedIndices.add(i)
+      } else {
+        indexMap.set(i, newItems.length)
+        newItems.push(oldItems[i])
+      }
+    }
+
+    if (removedIndices.size === 0) return
+
+    if (newItems.length === 0) {
+      clear()
+      return
+    }
+
+    const wasVisible = isVisible.value
+    const oldCurrentIndex = currentIndex.value
+    const isCurrentRemoved = removedIndices.has(oldCurrentIndex)
+
+    currentPlaylist.value = {
+      ...currentPlaylist.value,
+      items: newItems,
+      ...(typeof currentPlaylist.value.item_count === 'number'
+        ? { item_count: newItems.length }
+        : {}),
+    }
+
+    playHistory.value = playHistory.value
+      .filter((idx) => indexMap.has(idx))
+      .map((idx) => indexMap.get(idx))
+
+    playForward.value = playForward.value
+      .filter((idx) => indexMap.has(idx))
+      .map((idx) => indexMap.get(idx))
+
+    shuffleBag.value = shuffleBag.value
+      .filter((idx) => indexMap.has(idx))
+      .map((idx) => indexMap.get(idx))
+
+    if (!isCurrentRemoved) {
+      currentIndex.value = indexMap.get(oldCurrentIndex)
+      return
+    }
+
+    let targetIndex = 0
+    if (shuffleEnabled.value) {
+      if (playForward.value.length > 0) {
+        targetIndex = playForward.value.pop()
+      } else if (newItems.length <= 1) {
+        targetIndex = 0
+      } else {
+        if (shuffleBag.value.length === 0) {
+          refillShuffleBag(-1)
+        }
+        targetIndex = shuffleBag.value.shift() ?? 0
+      }
+    } else {
+      let nextOldIndex = null
+      for (let i = oldCurrentIndex + 1; i < oldItems.length; i++) {
+        if (indexMap.has(i)) {
+          nextOldIndex = i
+          break
+        }
+      }
+      targetIndex = nextOldIndex !== null ? indexMap.get(nextOldIndex) : 0
+    }
+
+    if (!wasVisible) {
+      currentIndex.value = targetIndex
+      currentVideo.value = { ...newItems[targetIndex] }
+      return
+    }
+
+    await transitionToIndex(targetIndex)
+  }
+
   const toggleLoopMode = () => {
     loopMode.value = loopMode.value === 'playlist' ? 'single' : 'playlist'
   }
@@ -300,6 +396,7 @@ export const useGlobalPlayerStore = defineStore('globalPlayer', () => {
     maximize,
     close,
     clear,
+    removeFromQueue,
     toggleLoopMode,
     toggleShuffle,
     setVolume,

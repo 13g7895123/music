@@ -95,6 +95,12 @@ $routes->group('api', static function ($routes) {
         $routes->put('(:num)', 'Api\VideoController::update/$1');  // 更新
         $routes->delete('(:num)', 'Api\VideoController::delete/$1'); // 刪除
         $routes->post('check', 'Api\VideoController::check');      // 檢查存在
+        $routes->post('report-unavailable', 'Api\VideoController::reportUnavailable'); // 回報失效影片
+    });
+
+    // 失效影片移除紀錄（需認證）
+    $routes->group('removed-videos', ['filter' => 'auth'], static function ($routes) {
+        $routes->get('/', 'Api\RemovedVideoController::index');    // 列表
     });
 
     // 瀏覽器擴充功能路由

@@ -64,6 +64,12 @@ const routes = [
     name: 'ShowcaseSettings',
     component: () => import('../views/ShowcaseSettings.vue'),
     beforeEnter: requireAuth
+  },
+  {
+    path: '/removed-videos',
+    name: 'RemovedVideos',
+    component: () => import('../views/RemovedVideos.vue'),
+    beforeEnter: requireAuth
   }
 ]
 

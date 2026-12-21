@@ -22,6 +22,14 @@
           @export="handleExport"
           @import="handleImportFile"
         />
+        <router-link
+          to="/removed-videos"
+          class="btn btn-secondary"
+          aria-label="查看失效影片移除紀錄"
+        >
+          <ArchiveBoxXMarkIcon class="icon" />
+          移除紀錄
+        </router-link>
       </div>
     </div>
 
@@ -153,7 +161,8 @@ import {
   MagnifyingGlassIcon,
   XMarkIcon,
   QueueListIcon,
-  ChevronRightIcon
+  ChevronRightIcon,
+  ArchiveBoxXMarkIcon
 } from '@heroicons/vue/24/outline'
 
 const toast = useToast()
@@ -325,10 +334,12 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .search-bar {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
   display: flex;
   align-items: center;
   position: relative;

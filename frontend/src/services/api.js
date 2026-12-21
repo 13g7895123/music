@@ -188,6 +188,30 @@ export const videoService = {
   checkVideoExists(videoId) {
     return api.post('/videos/check', { video_id: videoId })
   },
+
+  /**
+   * 回報失效 YouTube 影片，由後端透過 oEmbed 複查並決定是否移除
+   */
+  reportUnavailable(videoId, errorCode) {
+    return api.post('/videos/report-unavailable', {
+      video_id: videoId,
+      error_code: errorCode,
+    })
+  },
+}
+
+/**
+ * 失效影片移除紀錄 API 服務
+ */
+export const removedVideoService = {
+  /**
+   * 取得移除紀錄 (分頁)
+   */
+  getLogs(page = 1, perPage = 20) {
+    return api.get('/removed-videos', {
+      params: { page, per_page: perPage },
+    })
+  },
 }
 
 /**

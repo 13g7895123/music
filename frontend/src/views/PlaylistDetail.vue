@@ -157,6 +157,31 @@ watch(() => globalPlayerStore.currentVideo, (newVideo) => {
   console.log('PlaylistDetail: globalPlayerStore.currentVideo changed', newVideo?.title)
 })
 
+// 監聽 playlistStore.playlistItems 與 videoStore.allVideos，確保自動移除失效影片後畫面即時同步
+watch(() => playlistStore.playlistItems, (newItems) => {
+  if (isSystemPlaylist.value || !playlist.value) return
+  if (String(playlist.value.id) !== String(playlistStore.selectedPlaylist?.id)) return
+  if (!Array.isArray(newItems)) return
+  items.value = newItems
+  playlist.value = {
+    ...playlist.value,
+    item_count: newItems.length,
+  }
+})
+
+watch(() => videoStore.allVideos, (newAllVideos) => {
+  if (!isSystemPlaylist.value || !playlist.value) return
+  const validIds = new Set((newAllVideos || []).map((v) => v.video_id))
+  const filtered = items.value.filter((item) => validIds.has(item.video_id))
+  if (filtered.length !== items.value.length) {
+    items.value = filtered
+    playlist.value = {
+      ...playlist.value,
+      item_count: filtered.length,
+    }
+  }
+})
+
 onMounted(async () => {
   const playlistId = route.params.id
   console.log('PlaylistDetail: onMounted, playlistId:', playlistId)

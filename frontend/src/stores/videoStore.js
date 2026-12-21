@@ -217,6 +217,30 @@ export const useVideoStore = defineStore('video', () => {
   }
 
   /**
+   * 依 YouTube video_id 從本地狀態移除影片（可重複執行，不重複扣減 total）
+   */
+  const removeVideoByYoutubeId = (youtubeVideoId) => {
+    if (!youtubeVideoId) return
+
+    const prevVideosLen = videos.value.length
+    const nextVideos = videos.value.filter((v) => v.video_id !== youtubeVideoId)
+    if (nextVideos.length !== prevVideosLen) {
+      videos.value = nextVideos
+      const removedCount = prevVideosLen - nextVideos.length
+      total.value = Math.max(0, total.value - removedCount)
+    }
+
+    const nextAllVideos = allVideos.value.filter((v) => v.video_id !== youtubeVideoId)
+    if (nextAllVideos.length !== allVideos.value.length) {
+      allVideos.value = nextAllVideos
+    }
+
+    if (selectedVideo.value?.video_id === youtubeVideoId) {
+      selectedVideo.value = null
+    }
+  }
+
+  /**
    * 匯出所有影片資料為 JSON 檔案
    */
   const exportVideos = () => {
@@ -336,6 +360,7 @@ export const useVideoStore = defineStore('video', () => {
     checkVideoExists,
     getVideoByYoutubeId,
     clearError,
+    removeVideoByYoutubeId,
     exportVideos,
     importVideos,
   }

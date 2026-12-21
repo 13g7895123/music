@@ -245,6 +245,7 @@
 <script setup>
 import { watch, onMounted, onUnmounted, nextTick, ref } from 'vue'
 import { useGlobalPlayerStore } from '@/stores/globalPlayerStore'
+import { useUnavailableVideoHandler } from '@/composables/useUnavailableVideoHandler'
 import {
   PlayIcon,
   PauseIcon,
@@ -264,6 +265,7 @@ import {
 
 const playerStore = useGlobalPlayerStore()
 const isFullscreen = ref(false)
+const { handlePlayerError, handlePlayerPlaying } = useUnavailableVideoHandler()
 
 // Debug logging
 watch(() => playerStore.isVisible, (val) => {
@@ -279,6 +281,7 @@ console.log('FloatingPlayer: Component mounted')
 let ytPlayer = null
 let apiReady = false
 let playerReady = false
+let isInitializing = false
 
 const disposePlayerInstance = () => {
   if (ytPlayer && typeof ytPlayer.destroy === 'function') {
@@ -334,176 +337,181 @@ const loadYouTubeAPI = () => {
 
 // 初始化播放器
 const initPlayer = async (videoId, startSeconds = 0) => {
-  if (!apiReady) {
-    try {
-      await loadYouTubeAPI()
-    } catch (error) {
-      console.error('Failed to load YouTube API:', error)
+  isInitializing = true
+  try {
+    if (!apiReady) {
+      try {
+        await loadYouTubeAPI()
+      } catch (error) {
+        console.error('Failed to load YouTube API:', error)
+        return
+      }
+    }
+
+    if (!playerStore.isVisible) {
+      console.log('FloatingPlayer: Skipping initialization while player is hidden')
       return
     }
-  }
 
-  if (!playerStore.isVisible) {
-    console.log('FloatingPlayer: Skipping initialization while player is hidden')
-    return
-  }
+    await nextTick()
 
-  await nextTick()
-
-  // 根據最小化狀態選擇正確的容器
-  const containerId = playerStore.isMinimized ? 'floating-youtube-player-minimized' : 'floating-youtube-player'
-  const container = document.getElementById(containerId)
-  if (!container) {
-    console.log('FloatingPlayer: Container not found:', containerId)
-    return
-  }
-  
-  console.log('FloatingPlayer: Using container:', containerId)
-
-  // 如果播放器存在，嘗試更新影片
-  if (ytPlayer) {
-    try {
-      // 檢查播放器是否仍然附加到 DOM
-      const iframe = container.querySelector('iframe')
-      if (iframe) {
-        console.log('FloatingPlayer: Updating existing player with video', videoId)
-        ytPlayer.loadVideoById(videoId)
-        if (playerStore.isPlaying) {
-          ytPlayer.playVideo()
-        }
-        return
-      } else {
-        // 播放器不在 DOM 中，需要重新創建
-        console.log('FloatingPlayer: Player not in DOM, recreating...')
-        disposePlayerInstance()
-      }
-    } catch (error) {
-      console.error('FloatingPlayer: Error updating player, will recreate:', error)
-      disposePlayerInstance()
+    // 根據最小化狀態選擇正確的容器
+    const containerId = playerStore.isMinimized ? 'floating-youtube-player-minimized' : 'floating-youtube-player'
+    const container = document.getElementById(containerId)
+    if (!container) {
+      console.log('FloatingPlayer: Container not found:', containerId)
+      return
     }
-  }
 
-  console.log('FloatingPlayer: Creating new YouTube player with video', videoId, 'in container', containerId)
-  playerReady = false
-  ytPlayer = new window.YT.Player(containerId, {
-    height: '100%',
-    width: '100%',
-    videoId: videoId,
-    playerVars: {
-      autoplay: playerStore.isPlaying ? 1 : 0,
-      controls: 1,
-      modestbranding: 1,
-      rel: 0,
-      start: Math.floor(startSeconds) || 0
-    },
-    events: {
-      onReady: (event) => {
-        console.log('FloatingPlayer: YouTube player ready, isPlaying:', playerStore.isPlaying)
-        playerReady = true
+    console.log('FloatingPlayer: Using container:', containerId)
 
-        // 設定初始音量和靜音狀態
-        event.target.setVolume(playerStore.volume)
-        if (playerStore.isMuted) {
-          event.target.mute()
-        }
-
-        if (playerStore.isPlaying) {
-          event.target.playVideo()
-        }
-      },
-      onStateChange: (event) => {
-        console.log('FloatingPlayer: YouTube state changed:', event.data)
-        if (event.data === window.YT.PlayerState.ENDED) {
-          console.log('FloatingPlayer: Video ended, loopMode:', playerStore.loopMode, 'shuffleEnabled:', playerStore.shuffleEnabled)
-          if (playerStore.hasPlaylist) {
-            if (playerStore.loopMode === 'single') {
-              // 單曲循環模式：重播當前影片
-              console.log('FloatingPlayer: Single loop mode, replaying')
-              ytPlayer.seekTo(0)
-              ytPlayer.playVideo()
-            } else {
-              // next() function will handle shuffle and playlist loop
-              playerStore.next()
-            }
-          } else {
-            // Single video - replay it
-            console.log('FloatingPlayer: Single video ended, replaying')
-            ytPlayer.seekTo(0)
-            ytPlayer.playVideo()
-          }
-        } else if (event.data === window.YT.PlayerState.PLAYING) {
-          console.log('FloatingPlayer: Video playing, calling playerStore.play()')
-          isUpdatingFromYouTube = true
-          playerStore.play()
-          setTimeout(() => { isUpdatingFromYouTube = false }, 50)
-        } else if (event.data === window.YT.PlayerState.PAUSED) {
-          console.log('FloatingPlayer: Video paused, calling playerStore.pause()')
-          isUpdatingFromYouTube = true
-          playerStore.pause()
-          setTimeout(() => { isUpdatingFromYouTube = false }, 50)
-        }
-      }
-    }
-  })
-}
-
-// 監聽當前影片的 video_id 變化（更精確的監聽）
-watch(() => playerStore.currentVideo?.video_id, (newVideoId, oldVideoId) => {
-  console.log('FloatingPlayer: currentVideo.video_id changed', {
-    newVideoId,
-    oldVideoId,
-    currentVideo: playerStore.currentVideo?.title
-  })
-
-  // 只有當 video_id 真的改變時才更新
-  if (newVideoId && newVideoId !== oldVideoId) {
-    const videoId = newVideoId || extractVideoId(playerStore.currentVideo?.youtube_url)
-    console.log('FloatingPlayer: Extracted video ID:', videoId, 'ytPlayer exists:', !!ytPlayer, 'isMinimized:', playerStore.isMinimized)
-
-    if (videoId) {
-      // 無論是否最小化都要更新影片
-      if (ytPlayer && playerReady) {
-        // 如果播放器已存在且準備好，直接載入新影片
-        console.log('FloatingPlayer: Loading new video', videoId, 'playerReady:', playerReady)
-        try {
+    // 如果播放器存在，嘗試更新影片
+    if (ytPlayer) {
+      try {
+        // 檢查播放器是否仍然附加到 DOM
+        const iframe = container.querySelector('iframe')
+        if (iframe) {
+          console.log('FloatingPlayer: Updating existing player with video', videoId)
           ytPlayer.loadVideoById(videoId)
           if (playerStore.isPlaying) {
-            console.log('FloatingPlayer: Auto-playing after load')
             ytPlayer.playVideo()
           }
-        } catch (error) {
-          console.error('FloatingPlayer: Error loading video:', error)
-          // 如果載入失敗，可能是播放器實例有問題，嘗試重新初始化
+          return
+        } else {
+          // 播放器不在 DOM 中，需要重新創建
+          console.log('FloatingPlayer: Player not in DOM, recreating...')
           disposePlayerInstance()
-          initPlayer(videoId)
         }
-      } else if (ytPlayer && !playerReady) {
-        // 播放器存在但尚未準備好，等待一下再重試
-        console.log('FloatingPlayer: Player exists but not ready, waiting...')
-        setTimeout(() => {
-          if (playerReady) {
-            console.log('FloatingPlayer: Player now ready, loading video', videoId)
-            try {
-              ytPlayer.loadVideoById(videoId)
-              if (playerStore.isPlaying) {
+      } catch (error) {
+        console.error('FloatingPlayer: Error updating player, will recreate:', error)
+        disposePlayerInstance()
+      }
+    }
+
+    console.log('FloatingPlayer: Creating new YouTube player with video', videoId, 'in container', containerId)
+    playerReady = false
+    ytPlayer = new window.YT.Player(containerId, {
+      height: '100%',
+      width: '100%',
+      videoId: videoId,
+      playerVars: {
+        autoplay: playerStore.isPlaying ? 1 : 0,
+        controls: 1,
+        modestbranding: 1,
+        rel: 0,
+        start: Math.floor(startSeconds) || 0
+      },
+      events: {
+        onReady: (event) => {
+          console.log('FloatingPlayer: YouTube player ready, isPlaying:', playerStore.isPlaying)
+          playerReady = true
+
+          // 設定初始音量和靜音狀態
+          event.target.setVolume(playerStore.volume)
+          if (playerStore.isMuted) {
+            event.target.mute()
+          }
+
+          if (playerStore.isPlaying) {
+            event.target.playVideo()
+          }
+        },
+        onStateChange: (event) => {
+          console.log('FloatingPlayer: YouTube state changed:', event.data)
+          if (event.data === window.YT.PlayerState.ENDED) {
+            console.log('FloatingPlayer: Video ended, loopMode:', playerStore.loopMode, 'shuffleEnabled:', playerStore.shuffleEnabled)
+            if (playerStore.hasPlaylist) {
+              if (playerStore.loopMode === 'single') {
+                // 單曲循環模式：重播當前影片
+                console.log('FloatingPlayer: Single loop mode, replaying')
+                ytPlayer.seekTo(0)
                 ytPlayer.playVideo()
+              } else {
+                // next() function will handle shuffle and playlist loop
+                playerStore.next()
               }
-            } catch (error) {
-              console.error('FloatingPlayer: Error loading video after wait:', error)
-              disposePlayerInstance()
-              initPlayer(videoId)
+            } else {
+              // Single video - replay it
+              console.log('FloatingPlayer: Single video ended, replaying')
+              ytPlayer.seekTo(0)
+              ytPlayer.playVideo()
             }
-          } else {
-            console.log('FloatingPlayer: Player still not ready after wait, reinitializing')
+          } else if (event.data === window.YT.PlayerState.PLAYING) {
+            console.log('FloatingPlayer: Video playing, calling playerStore.play()')
+            handlePlayerPlaying()
+            isUpdatingFromYouTube = true
+            playerStore.play()
+            setTimeout(() => { isUpdatingFromYouTube = false }, 50)
+          } else if (event.data === window.YT.PlayerState.PAUSED) {
+            console.log('FloatingPlayer: Video paused, calling playerStore.pause()')
+            isUpdatingFromYouTube = true
+            playerStore.pause()
+            setTimeout(() => { isUpdatingFromYouTube = false }, 50)
+          }
+        },
+        onError: handlePlayerError
+      }
+    })
+  } finally {
+    isInitializing = false
+  }
+}
+
+// 監聽當前影片參照變化（同 video_id 切歌或移除後接續下一首時也能正確重載）
+watch(() => playerStore.currentVideo, (newVideo) => {
+  console.log('FloatingPlayer: currentVideo ref changed', {
+    videoId: newVideo?.video_id,
+    title: newVideo?.title
+  })
+
+  if (!newVideo || !playerStore.isVisible) return
+
+  const videoId = newVideo.video_id || extractVideoId(newVideo.youtube_url)
+  console.log('FloatingPlayer: Extracted video ID:', videoId, 'ytPlayer exists:', !!ytPlayer, 'isMinimized:', playerStore.isMinimized)
+
+  if (videoId) {
+    // 無論是否最小化都要更新影片
+    if (ytPlayer && playerReady) {
+      // 如果播放器已存在且準備好，直接載入新影片
+      console.log('FloatingPlayer: Loading new video', videoId, 'playerReady:', playerReady)
+      try {
+        ytPlayer.loadVideoById(videoId)
+        if (playerStore.isPlaying) {
+          console.log('FloatingPlayer: Auto-playing after load')
+          ytPlayer.playVideo()
+        }
+      } catch (error) {
+        console.error('FloatingPlayer: Error loading video:', error)
+        // 如果載入失敗，可能是播放器實例有問題，嘗試重新初始化
+        disposePlayerInstance()
+        initPlayer(videoId)
+      }
+    } else if (ytPlayer && !playerReady) {
+      // 播放器存在但尚未準備好，等待一下再重試
+      console.log('FloatingPlayer: Player exists but not ready, waiting...')
+      setTimeout(() => {
+        if (playerReady) {
+          console.log('FloatingPlayer: Player now ready, loading video', videoId)
+          try {
+            ytPlayer.loadVideoById(videoId)
+            if (playerStore.isPlaying) {
+              ytPlayer.playVideo()
+            }
+          } catch (error) {
+            console.error('FloatingPlayer: Error loading video after wait:', error)
             disposePlayerInstance()
             initPlayer(videoId)
           }
-        }, 1000)
-      } else {
-        // 播放器不存在時，初始化播放器（無論是否最小化）
-        console.log('FloatingPlayer: Initializing new player (minimized:', playerStore.isMinimized, ')')
-        initPlayer(videoId)
-      }
+        } else {
+          console.log('FloatingPlayer: Player still not ready after wait, reinitializing')
+          disposePlayerInstance()
+          initPlayer(videoId)
+        }
+      }, 1000)
+    } else {
+      // 播放器不存在時，初始化播放器（無論是否最小化）
+      console.log('FloatingPlayer: Initializing new player (minimized:', playerStore.isMinimized, ')')
+      initPlayer(videoId)
     }
   }
 })
@@ -616,12 +624,16 @@ watch(() => playerStore.isVisible, (isVisible) => {
     // 當播放器關閉時，銷毀 YouTube 實例
     console.log('FloatingPlayer: Destroying YouTube player instance')
     disposePlayerInstance()
-  } else if (isVisible && !ytPlayer && playerStore.currentVideo) {
+  } else if (isVisible && !ytPlayer && !isInitializing && playerStore.currentVideo) {
     // 當播放器重新打開時，重新初始化（無論是否最小化）
     console.log('FloatingPlayer: Reinitializing YouTube player, isMinimized:', playerStore.isMinimized)
     const videoId = playerStore.currentVideo.video_id || extractVideoId(playerStore.currentVideo.youtube_url)
     if (videoId) {
-      nextTick(() => initPlayer(videoId))
+      nextTick(() => {
+        if (!ytPlayer && !isInitializing && playerStore.isVisible) {
+          initPlayer(videoId)
+        }
+      })
     }
   }
 })

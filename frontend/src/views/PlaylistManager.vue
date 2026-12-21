@@ -6,6 +6,14 @@
         播放清單管理
       </h1>
       <div class="header-actions">
+        <router-link
+          to="/removed-videos"
+          class="btn btn-secondary"
+          aria-label="查看失效影片移除紀錄"
+        >
+          <ArchiveBoxXMarkIcon class="icon" />
+          移除紀錄
+        </router-link>
         <ExportImportButtons
           :can-export="playlists.length > 0"
           @export="handleExport"
@@ -210,7 +218,8 @@ import {
   TrashIcon,
   FilmIcon,
   XMarkIcon,
-  PlayIcon
+  PlayIcon,
+  ArchiveBoxXMarkIcon
 } from '@heroicons/vue/24/outline'
 
 const router = useRouter()
@@ -434,6 +443,8 @@ onMounted(async () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   margin-bottom: var(--space-6);
 }
 
@@ -456,6 +467,7 @@ onMounted(async () => {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+  flex-wrap: wrap;
 }
 
 /* 使用全域統一的 .btn 和 .btn-primary 樣式 */
