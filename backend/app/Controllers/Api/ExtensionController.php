@@ -267,17 +267,36 @@ class ExtensionController extends Controller
         return $this->respond(api_success([
             'id' => (int) $playlist['id'],
             'name' => (string) $playlist['name'],
-            'items' => array_map(static fn (array $row) => [
-                'video_id' => (string) $row['video_id'],
-                'title' => (string) $row['title'],
-                'channel_name' => $row['channel_name'],
-                'thumbnail_url' => $row['thumbnail_url'],
-                'duration' => $row['duration'] === null ? null : (int) $row['duration'],
-            ], $rows),
+            'items' => array_map([self::class, 'formatSong'], $rows),
+        ]));
+    }
+
+    /**
+     * GET /api/extension/videos
+     * 唯讀；自己未刪除的全部影片（有數量上限，total 為實際總數）
+     */
+    public function listVideos()
+    {
+        $result = (new VideoModel())->listForExtension((int) $this->request->userId);
+
+        return $this->respond(api_success([
+            'total' => $result['total'],
+            'videos' => array_map([self::class, 'formatSong'], $result['rows']),
         ]));
     }
 
     // ========== helpers ==========
+
+    private static function formatSong(array $row): array
+    {
+        return [
+            'video_id' => (string) $row['video_id'],
+            'title' => (string) $row['title'],
+            'channel_name' => $row['channel_name'],
+            'thumbnail_url' => $row['thumbnail_url'],
+            'duration' => $row['duration'] === null ? null : (int) $row['duration'],
+        ];
+    }
 
     /**
      * 接受純 ID 或各種 YouTube 網址（watch / youtu.be / shorts / embed / live）

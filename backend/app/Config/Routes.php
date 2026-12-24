@@ -118,6 +118,7 @@ $routes->group('api', static function ($routes) {
             $routes->get('me', 'Api\ExtensionController::me');
             $routes->get('videos/check', 'Api\ExtensionController::checkVideo');
             $routes->post('videos', 'Api\ExtensionController::addVideo');
+            $routes->get('videos', 'Api\ExtensionController::listVideos');             // 唯讀
             $routes->get('playlists', 'Api\ExtensionController::listPlaylists');          // 唯讀
             $routes->get('playlists/(:num)', 'Api\ExtensionController::showPlaylist/$1'); // 唯讀
         });

@@ -6,6 +6,9 @@ use CodeIgniter\Model;
 
 class VideoModel extends Model
 {
+    /** 擴充功能 API 一次最多回傳的影片數 */
+    public const EXTENSION_MAX_VIDEOS = 2000;
+
     protected $table      = 'videos';
     protected $primaryKey = 'id';
 
@@ -199,6 +202,30 @@ class VideoModel extends Model
                     ->orderBy('created_at', 'DESC')
                     ->get()
                     ->getResult($this->returnType);
+    }
+
+    /**
+     * 擴充功能用：使用者未刪除的影片（新到舊，最多 EXTENSION_MAX_VIDEOS 首）
+     *
+     * total 是同條件的實際總數，可能大於回傳列數
+     *
+     * @return array{total: int, rows: array<int, array<string, mixed>>}
+     */
+    public function listForExtension(int $userId): array
+    {
+        $builder = $this->db->table('videos')
+            ->select('video_id, title, channel_name, thumbnail_url, duration')
+            ->where('user_id', $userId)
+            ->where('deleted_at', null);
+
+        $total = $builder->countAllResults(false);
+        $rows = $builder->orderBy('created_at', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->limit(self::EXTENSION_MAX_VIDEOS)
+            ->get()
+            ->getResultArray();
+
+        return ['total' => (int) $total, 'rows' => $rows];
     }
 
     /**
