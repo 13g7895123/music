@@ -2,6 +2,8 @@
 
 namespace App\Controllers\Api;
 
+use App\Models\PlaylistItemModel;
+use App\Models\PlaylistModel;
 use App\Models\UserApiTokenModel;
 use App\Models\UserModel;
 use App\Models\VideoModel;
@@ -228,6 +230,51 @@ class ExtensionController extends Controller
         $video = $result['video'];
 
         return $this->respondCreated(api_success($video, '已加入影片庫', 201));
+    }
+
+    /**
+     * GET /api/extension/playlists
+     * 唯讀；呼叫端採嚴格型別，數字欄位一律明確轉型（資料庫驅動回傳字串）
+     */
+    public function listPlaylists()
+    {
+        $rows = (new PlaylistModel())->listSummariesForUser((int) $this->request->userId);
+
+        return $this->respond(api_success([
+            'playlists' => array_map(static fn (array $row) => [
+                'id' => (int) $row['id'],
+                'name' => (string) $row['name'],
+                // 與 items 同樣以上限為準，避免數字對不上
+                'item_count' => min((int) $row['item_count'], PlaylistItemModel::EXTENSION_MAX_ITEMS),
+            ], $rows),
+        ]));
+    }
+
+    /**
+     * GET /api/extension/playlists/{id}
+     * 別人的、已刪除或不存在的清單一律 404
+     */
+    public function showPlaylist(string $id)
+    {
+        $userId = (int) $this->request->userId;
+        $playlist = (new PlaylistModel())->findSummaryForUser((int) $id, $userId);
+        if ($playlist === null) {
+            return $this->failNotFound('找不到這個播放清單');
+        }
+
+        $rows = (new PlaylistItemModel())->listAvailableVideosForUser((int) $playlist['id'], $userId);
+
+        return $this->respond(api_success([
+            'id' => (int) $playlist['id'],
+            'name' => (string) $playlist['name'],
+            'items' => array_map(static fn (array $row) => [
+                'video_id' => (string) $row['video_id'],
+                'title' => (string) $row['title'],
+                'channel_name' => $row['channel_name'],
+                'thumbnail_url' => $row['thumbnail_url'],
+                'duration' => $row['duration'] === null ? null : (int) $row['duration'],
+            ], $rows),
+        ]));
     }
 
     // ========== helpers ==========

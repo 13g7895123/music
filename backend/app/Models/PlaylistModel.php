@@ -46,6 +46,40 @@ class PlaylistModel extends Model
     }
 
     /**
+     * 使用者未刪除的清單與可用影片數（單次 GROUP BY），新到舊
+     *
+     * 可用影片的條件須與 PlaylistItemModel::listAvailableVideosForUser() 一致
+     */
+    public function listSummariesForUser(int $userId): array
+    {
+        return $this->db->table('playlists p')
+            ->select('p.id, p.name, COUNT(v.id) AS item_count')
+            ->join('playlist_items pi', 'pi.playlist_id = p.id', 'left')
+            ->join('videos v', 'v.id = pi.video_id AND v.user_id = p.user_id AND v.deleted_at IS NULL', 'left')
+            ->where('p.user_id', $userId)
+            ->where('p.deleted_at', null)
+            ->groupBy('p.id, p.name, p.created_at')
+            ->orderBy('p.created_at', 'DESC')
+            ->orderBy('p.id', 'DESC')
+            ->get()
+            ->getResultArray();
+    }
+
+    /**
+     * 取得使用者自己的未刪除清單（僅 id、name）
+     */
+    public function findSummaryForUser(int $id, int $userId): ?array
+    {
+        return $this->db->table($this->table)
+            ->select('id, name')
+            ->where('id', $id)
+            ->where('user_id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRowArray();
+    }
+
+    /**
      * 取得所有活躍的播放清單
      */
     public function getActive()

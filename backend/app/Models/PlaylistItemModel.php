@@ -6,6 +6,9 @@ use CodeIgniter\Model;
 
 class PlaylistItemModel extends Model
 {
+    /** 擴充功能 API 單一清單最多回傳的影片數 */
+    public const EXTENSION_MAX_ITEMS = 500;
+
     protected $table      = 'playlist_items';
     protected $primaryKey = 'id';
 
@@ -53,6 +56,25 @@ class PlaylistItemModel extends Model
                 ->orderBy('pi.position', 'ASC');
 
         return $builder->get()->getResultArray();
+    }
+
+    /**
+     * 清單中仍可用的影片（屬於該使用者且未軟刪除），依 position
+     *
+     * video_id 回傳的是 YouTube ID（videos.video_id），不是 playlist_items.video_id
+     */
+    public function listAvailableVideosForUser(int $playlistId, int $userId): array
+    {
+        return $this->db->table('playlist_items pi')
+            ->select('v.video_id, v.title, v.channel_name, v.thumbnail_url, v.duration')
+            ->join('videos v', 'v.id = pi.video_id')
+            ->where('pi.playlist_id', $playlistId)
+            ->where('v.user_id', $userId)
+            ->where('v.deleted_at', null)
+            ->orderBy('pi.position', 'ASC')
+            ->limit(self::EXTENSION_MAX_ITEMS)
+            ->get()
+            ->getResultArray();
     }
 
     /**
